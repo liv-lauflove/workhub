@@ -21,6 +21,15 @@ function source(file, dependencies) {
 
 const url = 'https://fixture.supabase.test';
 process.env.NEXT_PUBLIC_SUPABASE_URL = url;
+const site = 'https://workhub.test';
+process.env.NEXT_PUBLIC_SITE_URL = site;
+const routes = source('src/config/routes.ts', {});
+const oauthUrls = {
+  '@/config/routes': routes,
+  '@/features/auth/oauth-url': source('src/features/auth/oauth-url.ts', {
+    '@/config/routes': routes,
+  }),
+};
 const helper = source('src/features/profile/github-oauth.ts', {
   'server-only': {},
 });
@@ -96,6 +105,7 @@ globalThis.fetch = async (input, init) => {
 };
 try {
   const { GET } = source('src/app/(auth)/auth/callback/route.ts', {
+    ...oauthUrls,
     'next/server': { NextResponse: Response },
     '@/features/profile/github-oauth': helper,
     '@/lib/supabase/admin': { createAdminClient: () => admin },
@@ -106,21 +116,22 @@ try {
       },
     },
   });
-  async function callback(next = '/settings') {
+  async function callback(next = '/settings', code = 'fixture') {
     cookies = new Map([
       ['sb-fixture-auth-token-code-verifier', JSON.stringify('dummy-verifier')],
     ]);
     requests = [];
-    const result = await GET(
-      new Request(
-        'https://workhub.test/auth/callback?code=fixture&next=' +
-          encodeURIComponent(next)
-      )
-    );
+    const requestUrl = new URL('https://proxy.invalid/auth/callback');
+    if (code) requestUrl.searchParams.set('code', code);
+    for (const value of [].concat(next ?? []))
+      requestUrl.searchParams.append('next', value);
+    const result = await GET(new Request(requestUrl));
     assert.ok(!result.headers.get('location').includes('dummy'));
-    return new URL(result.headers.get('location'));
+    const location = new URL(result.headers.get('location'));
+    assert.equal(location.origin, site);
+    return location;
   }
-  assert.equal((await callback()).searchParams.get('github_linked'), 'true');
+  assert.equal((await callback()).href, site + '/settings?github_linked=true');
   assert.deepEqual(requests, [
     [
       'save_github_connection',
@@ -142,10 +153,33 @@ try {
     !('provider_token' in session) && !('provider_refresh_token' in session)
   );
 
+  for (const next of [
+    null,
+    '/',
+    'https://elsewhere.invalid',
+    '//elsewhere.invalid',
+    String.raw`\elsewhere.invalid`,
+    'https://[',
+    '/tasks',
+    '/settings-old',
+    '/settings?github_linked=true',
+    ['/settings', '/'],
+  ]) {
+    assert.equal((await callback(next)).href, site + '/');
+  }
+  assert.equal(
+    (await callback('/settings', null)).href,
+    site + '/settings?error=oauth_failed'
+  );
+  assert.equal(
+    (await callback(null, null)).href,
+    site + '/login?error=oauth_failed'
+  );
+
   githubId = 15202;
   assert.equal(
-    (await callback()).searchParams.get('error'),
-    'github_sync_failed'
+    (await callback()).href,
+    site + '/settings?error=github_sync_failed'
   );
   assert.equal(requests.length, 0);
   githubId = 15201;
@@ -159,35 +193,54 @@ try {
   assert.equal((await callback('/')).pathname, '/');
   assert.equal(requests.length, 0);
   authFailure = true;
-  assert.equal((await callback()).searchParams.get('error'), 'oauth_failed');
+  assert.equal((await callback()).href, site + '/settings?error=oauth_failed');
+  assert.equal(
+    (await callback('/settings-old')).href,
+    site + '/login?error=oauth_failed'
+  );
 
-  const { unlinkGitHubAction, linkGitHubManualAction } = source(
-    'src/features/profile/actions/profile.actions.ts',
-    {
-      '@/lib/supabase/server': {
-        createClient: async () => ({
-          auth: {
-            getUser: async () => ({
-              data: {
-                user: { ...user, identities: identityLinked ? [identity] : [] },
-              },
-            }),
-            unlinkIdentity: async () => {
-              if (unlinkFailure)
-                return { error: { code: 'single_identity_not_deletable' } };
-              identityLinked = false;
-              return { error: null };
+  let linkOptions;
+  const {
+    getGitHubOAuthLinkUrlAction,
+    unlinkGitHubAction,
+    linkGitHubManualAction,
+  } = source('src/features/profile/actions/profile.actions.ts', {
+    ...oauthUrls,
+    '@/lib/supabase/server': {
+      createClient: async () => ({
+        auth: {
+          getUser: async () => ({
+            data: {
+              user: { ...user, identities: identityLinked ? [identity] : [] },
             },
+          }),
+          linkIdentity: async (options) => {
+            linkOptions = options;
+            return { data: { url: 'https://fixture.supabase.test/authorize' } };
           },
-        }),
-      },
-      '@/lib/supabase/admin': { createAdminClient: () => admin },
-      '../types/profile.types': source(
-        'src/features/profile/types/profile.types.ts',
-        { zod: { z } }
-      ),
-      'next/cache': { revalidatePath() {} },
-    }
+          unlinkIdentity: async () => {
+            if (unlinkFailure)
+              return { error: { code: 'single_identity_not_deletable' } };
+            identityLinked = false;
+            return { error: null };
+          },
+        },
+      }),
+    },
+    '@/lib/supabase/admin': { createAdminClient: () => admin },
+    '../types/profile.types': source(
+      'src/features/profile/types/profile.types.ts',
+      { zod: { z } }
+    ),
+    'next/cache': { revalidatePath() {} },
+  });
+  assert.equal(
+    (await getGitHubOAuthLinkUrlAction('https://client.invalid')).success,
+    true
+  );
+  assert.equal(
+    linkOptions.options.redirectTo,
+    site + '/auth/callback?next=/settings'
   );
   requests = [];
   unlinkFailure = true;

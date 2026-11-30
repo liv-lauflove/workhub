@@ -25,7 +25,7 @@ Berikut daftar variabel lingkungan yang wajib dikonfigurasi pada lingkungan peng
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY`        | Publik           | Kunci anonim publik Supabase untuk inisialisasi klien SSR.                                               |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Publik           | Kunci publikasi Supabase.                                                                                |
 | `SUPABASE_SERVICE_ROLE_KEY`            | Rahasia (Server) | Kunci _service role_ untuk operasi admin dan webhook. Tidak boleh diekspos ke klien.                     |
-| `NEXT_PUBLIC_SITE_URL`                 | Publik           | URL dasar aplikasi (misal `http://localhost:3000` atau domain produksi).                                 |
+| `NEXT_PUBLIC_SITE_URL`                 | Publik           | Origin Workhub untuk OAuth. Isi sebelum build, misalnya `http://localhost:3000` untuk dev.               |
 | `GITHUB_CLIENT_ID`                     | Rahasia (Server) | Client ID aplikasi GitHub OAuth.                                                                         |
 | `GITHUB_CLIENT_SECRET`                 | Rahasia (Server) | Client Secret aplikasi GitHub OAuth.                                                                     |
 | `GITHUB_WEBHOOK_SECRET`                | Rahasia (Server) | Kunci rahasia bersama untuk memverifikasi tanda tangan `X-Hub-Signature-256` pada `/api/github-webhook`. |

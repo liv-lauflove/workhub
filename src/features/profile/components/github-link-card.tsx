@@ -90,7 +90,7 @@ export function GitHubLinkCard({
   const handleLinkGitHubOAuth = async () => {
     try {
       setIsLinkingOAuth(true);
-      const res = await getGitHubOAuthLinkUrlAction(window.location.origin);
+      const res = await getGitHubOAuthLinkUrlAction();
 
       if (!res.success || !res.url) {
         toast.error(res.error || 'Gagal memulai otorisasi GitHub.');

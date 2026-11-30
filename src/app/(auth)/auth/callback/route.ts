@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { ROUTES } from '@/config/routes';
+import { oauthUrl } from '@/features/auth/oauth-url';
 import { oauthExchangeFetch } from '@/features/profile/github-oauth';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
@@ -11,7 +13,10 @@ import { createClient } from '@/lib/supabase/server';
 export async function GET(request: NextRequest) {
   const requestUrl = new URL(request.url);
   const code = requestUrl.searchParams.get('code');
-  const next = requestUrl.searchParams.get('next') ?? '/';
+  const destinations = requestUrl.searchParams.getAll('next');
+  const linking =
+    destinations.length === 1 && destinations[0] === ROUTES.settings;
+  const redirectUrl = oauthUrl(linking ? ROUTES.settings : ROUTES.dashboard);
 
   if (code) {
     let providerToken = '';
@@ -22,7 +27,6 @@ export async function GET(request: NextRequest) {
     );
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
-      const redirectUrl = new URL(next, requestUrl.origin);
       const identity = data.user?.identities?.find(
         (i) => i.provider === 'github'
       );
@@ -65,13 +69,12 @@ export async function GET(request: NextRequest) {
         }
       }
       if (
-        next.startsWith('/settings') ||
-        (identity && providerToken.startsWith('gho_') && !saved)
+        !saved &&
+        (linking || (identity && providerToken.startsWith('gho_')))
       ) {
-        if (!saved)
-          return NextResponse.redirect(
-            new URL('/settings?error=github_sync_failed', requestUrl.origin)
-          );
+        redirectUrl.pathname = ROUTES.settings;
+        redirectUrl.searchParams.set('error', 'github_sync_failed');
+      } else if (linking) {
         redirectUrl.searchParams.set('github_linked', 'true');
       }
       return NextResponse.redirect(redirectUrl);
@@ -79,8 +82,7 @@ export async function GET(request: NextRequest) {
   }
 
   // Redirect with error parameter if exchange fails
-  const errorRedirect = next.startsWith('/settings')
-    ? '/settings?error=oauth_failed'
-    : '/login?error=oauth_failed';
-  return NextResponse.redirect(new URL(errorRedirect, requestUrl.origin));
+  redirectUrl.pathname = linking ? ROUTES.settings : ROUTES.login;
+  redirectUrl.searchParams.set('error', 'oauth_failed');
+  return NextResponse.redirect(redirectUrl);
 }

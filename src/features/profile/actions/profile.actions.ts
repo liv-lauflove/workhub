@@ -1,6 +1,8 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
+import { ROUTES } from '@/config/routes';
+import { oauthUrl } from '@/features/auth/oauth-url';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { revalidatePath } from 'next/cache';
 import {
@@ -19,9 +21,11 @@ export interface ProfileActionResult {
  * Reads the authenticated session from httpOnly cookies and requests
  * the OAuth authorization URL from Supabase with a valid Bearer token.
  */
-export async function getGitHubOAuthLinkUrlAction(
-  origin?: string
-): Promise<{ success: boolean; url?: string; error?: string }> {
+export async function getGitHubOAuthLinkUrlAction(): Promise<{
+  success: boolean;
+  url?: string;
+  error?: string;
+}> {
   try {
     const supabase = await createClient();
     const {
@@ -36,13 +40,13 @@ export async function getGitHubOAuthLinkUrlAction(
       };
     }
 
-    const baseOrigin =
-      origin || process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000';
+    const callback = oauthUrl(ROUTES.authCallback);
+    callback.search = `?next=${ROUTES.settings}`;
 
     const { data, error } = await supabase.auth.linkIdentity({
       provider: 'github',
       options: {
-        redirectTo: `${baseOrigin}/auth/callback?next=/settings`,
+        redirectTo: callback.href,
         scopes: 'read:user user:email',
       },
     });

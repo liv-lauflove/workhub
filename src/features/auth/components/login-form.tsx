@@ -18,10 +18,15 @@ import {
 } from '@/components/ui/card';
 import type { ActionState } from '@/types/global';
 
-export function LoginForm() {
+export function LoginForm({ oauthFailed }: { oauthFailed: boolean }) {
   const [state, formAction] = useActionState<ActionState | null, FormData>(
     login,
-    null
+    oauthFailed
+      ? {
+          success: false,
+          error: { _form: ['Gagal masuk melalui GitHub. Silakan coba lagi.'] },
+        }
+      : null
   );
 
   const formErrors =

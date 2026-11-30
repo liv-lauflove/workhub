@@ -3,6 +3,8 @@
 import * as React from 'react';
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { ROUTES } from '@/config/routes';
+import { oauthUrl } from '@/features/auth/oauth-url';
 import { Button } from '@/components/ui/button';
 
 export function OAuthButtons() {
@@ -17,7 +19,7 @@ export function OAuthButtons() {
       const { error: signInError } = await supabase.auth.signInWithOAuth({
         provider,
         options: {
-          redirectTo: `${window.location.origin}/auth/callback`,
+          redirectTo: oauthUrl(ROUTES.authCallback).href,
         },
       });
 
