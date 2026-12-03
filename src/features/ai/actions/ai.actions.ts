@@ -1,7 +1,7 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { QuotaError } from '@/lib/security-quota';
+import { consumeAiQuota, QuotaError } from '@/lib/security-quota';
 import type { ActionState } from '@/types/global';
 import {
   computeTextDigest,
@@ -177,6 +177,7 @@ export async function predictTaskPriorityAction(
       };
     }
 
+    await consumeAiQuota(user.id);
     const promptText = buildTaskPriorityPrompt({
       title: trimmedTitle,
       description: input.description,
@@ -269,6 +270,7 @@ export async function predictTaskPriorityAction(
       },
     };
   } catch (error) {
+    if (error instanceof QuotaError) return quotaFailure(error);
     console.error('Error in predictTaskPriorityAction:', error);
     // Graceful fallback heuristics so user experience in task dialog is never broken
     const fallback = generateFallbackPrediction(
