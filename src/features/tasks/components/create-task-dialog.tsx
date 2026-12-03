@@ -125,6 +125,7 @@ export function CreateTaskDialog({
   const [isAiPredicting, setIsAiPredicting] = React.useState(false);
   const [isAiHintDismissed, setIsAiHintDismissed] = React.useState(false);
   const lastPredictedQueryRef = React.useRef<string>('');
+  const predictionRetryAt = React.useRef(0);
 
   // Derived state to avoid calling setState synchronously in effect
   const activeAiPrediction = title.trim().length >= 4 ? aiPrediction : null;
@@ -160,6 +161,7 @@ export function CreateTaskDialog({
     }
 
     const timer = setTimeout(async () => {
+      if (Date.now() < predictionRetryAt.current) return;
       setIsAiPredicting(true);
       setIsAiHintDismissed(false);
       lastPredictedQueryRef.current = currentQueryKey;
@@ -173,13 +175,20 @@ export function CreateTaskDialog({
           isCsComplaint,
         });
 
+        if (lastPredictedQueryRef.current !== currentQueryKey) return;
         if (res.success && res.data) {
           setAiPrediction(res.data);
+        } else if (!res.success && res.retryAfter) {
+          setAiPrediction(null);
+          predictionRetryAt.current = Date.now() + res.retryAfter * 1000;
+          toast.info(res.error._form[0], { id: 'task-priority-quota' });
         }
       } catch (err) {
         console.error('Failed to predict task priority:', err);
       } finally {
-        setIsAiPredicting(false);
+        if (lastPredictedQueryRef.current === currentQueryKey) {
+          setIsAiPredicting(false);
+        }
       }
     }, 700);
 

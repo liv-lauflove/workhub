@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 const root = process.cwd();
 const requireProject = createRequire(path.join(root, 'package.json'));
 const ts = requireProject('typescript');
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'synthetic-ai-quota-test';
 
 function loadSource(relative, dependencies = {}, cache = new Map()) {
   const file = path.join(root, relative);
@@ -106,6 +107,9 @@ function createMockDbState() {
     ai_query_cache: [],
     ai_knowledge_documents: [],
     llmCalls: [],
+    quotaKeys: [],
+    deniedQuotaKeys: new Set(),
+    quotaUnavailable: false,
   };
 }
 
@@ -246,6 +250,26 @@ function createSupabaseClient(state, currentUserId, options = {}) {
   }
 
   return {
+    rpc(name, { p_key: key }) {
+      assert.equal(isAdmin, true);
+      assert.equal(name, 'consume_workhub_quota');
+      state.quotaKeys.push(key);
+      return {
+        abortSignal() {
+          return this;
+        },
+        async single() {
+          if (state.quotaUnavailable) {
+            return { data: null, error: { message: 'Synthetic RPC outage' } };
+          }
+          const allowed = !state.deniedQuotaKeys.has(key);
+          return {
+            data: { allowed, remaining: 0, retry_after: allowed ? 0 : 18 },
+            error: null,
+          };
+        },
+      };
+    },
     auth: {
       async getUser() {
         const profile = state.profiles.find((p) => p.id === currentUserId);
@@ -270,6 +294,7 @@ function createNextServerMock() {
       json(body, init) {
         return {
           status: init?.status ?? 200,
+          headers: new Headers(init?.headers),
           body,
           async json() {
             return body;
@@ -1234,6 +1259,7 @@ async function run() {
       },
       '@/lib/supabase/server': {
         createClient: async () => ({
+          ...createSupabaseClient(state, USER_MGMT),
           rpc: async (name, args) => {
             rpcCalls.push({ name, args });
             return { data: '00000000-0000-4000-8000-000000000999', error: null };
@@ -1287,6 +1313,68 @@ async function run() {
   ok(
     'uploadKnowledgeDraftAction accepts seeded PostgreSQL team UUIDs and rejects malformed team IDs'
   );
+
+  actor.id = USER_MGMT;
+  const chat = { prompt: 'Jelaskan tabel tasks di Workhub' };
+  const allowed = await actions.sendAiChatMessageAction(chat);
+  assert.equal(allowed.success, true);
+  const accountKey = state.quotaKeys.at(-1);
+  state.deniedQuotaKeys.add(accountKey);
+  const callsBeforeLimit = state.llmCalls.length;
+  const checksBeforeLimit = state.quotaKeys.length;
+
+  for (const route of [routeRag, routeLegacy]) {
+    const response = await route.POST(
+      new Request('http://localhost/', {
+        method: 'POST',
+        body: JSON.stringify(chat),
+      })
+    );
+    assert.equal(response.status, 429);
+    assert.equal(response.headers.get('Retry-After'), '18');
+    assert.equal(response.body.retryAfter, 18);
+  }
+  const previewForm = new FormData();
+  const previewId = 'b1530000-0000-4000-8000-000000000001';
+  state.ai_knowledge_documents.push({
+    ...draftDoc,
+    id: previewId,
+    status: 'draft',
+  });
+  previewForm.set('id', previewId);
+  previewForm.set('question', 'Kapan tiket dianggap tuntas?');
+  const results = [
+    await actions.sendAiChatMessageAction(chat),
+    await actions.predictTaskPriorityAction({ title: 'Tugas uji kuota' }),
+    await knowledgeActions.previewKnowledgeDraftAction({}, previewForm),
+  ];
+  for (const result of results) {
+    assert.equal(result.status, 429);
+    assert.equal(result.retryAfter, 18);
+    assert.ok(result.error);
+  }
+  assert.deepEqual(
+    state.quotaKeys.slice(checksBeforeLimit),
+    Array(5).fill(accountKey)
+  );
+  assert.equal(state.llmCalls.length, callsBeforeLimit);
+  actor.id = USER_BOB;
+  assert.equal((await actions.sendAiChatMessageAction(chat)).success, true);
+  assert.notEqual(state.quotaKeys.at(-1), accountKey);
+  ok(
+    'Both chat APIs, chat action, priority prediction and draft preview enforce the same account quota; a second account remains available'
+  );
+
+  state.quotaUnavailable = true;
+  const previousLlmCalls = state.llmCalls.length;
+  const unavailable = await actions.predictTaskPriorityAction({
+    title: 'Tugas uji kuota',
+  });
+  assert.equal(unavailable.success, false);
+  assert.equal(unavailable.status, 503);
+  assert.ok(unavailable.retryAfter > 0);
+  assert.equal(state.llmCalls.length, previousLlmCalls);
+  ok('A quota store outage returns a retryable prediction error before the provider or heuristic fallback');
 
   console.log(`\n--- ALL ${passed} AI CACHE ISOLATION TESTS PASSED! ---`);
 }

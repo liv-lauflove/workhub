@@ -32,6 +32,14 @@ Berikut daftar variabel lingkungan yang wajib dikonfigurasi pada lingkungan peng
 
 ---
 
+### Kuota AI, login, dan registrasi
+
+Terapkan migrasi `20261203000000_shared_workhub_quota.sql` sebelum merilis aplikasi. Semua instance Next.js untuk satu lingkungan perlu memakai project Supabase dan service key yang sama. Penghitung memakai jendela 60 detik sejak permintaan pertama. Rotasi service key memulai penghitung baru.
+
+- Setiap akun mendapat 10 permintaan AI per menit untuk chat, prediksi prioritas, dan pratinjau panduan. Kuota juga menghitung permintaan yang dijawab dari cache.
+- Login dan registrasi masing-masing mendapat 20 percobaan per menit untuk satu alamat email. Jika kuota habis, API mengirim 429 dengan `Retry-After` dalam detik. Server Actions meneruskan waktu tunggu ke formulir. Jika penyimpanan kuota gagal, operasi yang memerlukannya memberi status 503.
+- Biarkan `WORKHUB_TRUSTED_IP_HEADER` kosong pada lingkungan tanpa proxy terverifikasi. Kuota akun dan email tetap aktif. Untuk mengaktifkan batas tambahan per IP, pastikan origin hanya dapat dijangkau melalui proxy dan proxy **menimpa** satu header (`x-real-ip`, `x-forwarded-for`, atau `cf-connecting-ip`) dengan satu alamat IP. Isi variabel dengan nama header tersebut. Header yang hilang atau berisi daftar alamat pada mode ini menghasilkan 503. Batas per IP adalah 20 permintaan autentikasi, 60 permintaan API, dan 120 permintaan umum per menit. Pemeriksaan `/api/health` dikecualikan.
+
 ## 3. Supabase Storage (`task-attachments`)
 
 - Lampiran berkas pada task disimpan di dalam bucket **`task-attachments`** (dikonfigurasi melalui migrasi `20261006120000_storage_attachments_bucket.sql`).

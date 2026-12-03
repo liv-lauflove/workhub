@@ -4,8 +4,26 @@ import { createClient } from '@/lib/supabase/server';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { ROUTES } from '@/config/routes';
+import { consumeAuthQuota, QuotaError } from '@/lib/security-quota';
 import { loginSchema, registerSchema } from '../types/auth.types';
 import type { ActionState } from '@/types/global';
+
+async function checkAuthQuota(
+  operation: 'login' | 'register',
+  email: string
+): Promise<ActionState | undefined> {
+  try {
+    await consumeAuthQuota(operation, email);
+  } catch (error) {
+    if (!(error instanceof QuotaError)) throw error;
+    return {
+      success: false,
+      error: { _form: [error.message] },
+      status: error.status,
+      retryAfter: error.retryAfter,
+    };
+  }
+}
 
 /**
  * Sign in using email and password.
@@ -26,6 +44,9 @@ export async function login(
       error: parsed.error.flatten().fieldErrors,
     };
   }
+
+  const quotaError = await checkAuthQuota('login', parsed.data.email);
+  if (quotaError) return quotaError;
 
   const supabase = await createClient();
   const { data: authData, error } = await supabase.auth.signInWithPassword({
@@ -82,6 +103,9 @@ export async function register(
       error: parsed.error.flatten().fieldErrors,
     };
   }
+
+  const quotaError = await checkAuthQuota('register', parsed.data.email);
+  if (quotaError) return quotaError;
 
   const supabase = await createClient();
   const { error } = await supabase.auth.signUp({

@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { ROUTES } from '@/config/routes';
 import { getUserProfile } from '@/features/auth/queries/auth.queries';
+import { consumeAiQuota, QuotaError } from '@/lib/security-quota';
 import { createClient } from '@/lib/supabase/server';
 import { invokeLlm } from '../lib/llm-client';
 import { getKnowledgeDocument } from '../queries/team-knowledge.queries';
@@ -18,6 +19,8 @@ import {
 
 interface KnowledgeActionState {
   error?: string;
+  status?: number;
+  retryAfter?: number;
   message?: string;
   preview?: { answer: string; sections: string[] };
 }
@@ -110,6 +113,7 @@ export async function previewKnowledgeDraftAction(
     const parsed = draft && parseKnowledgeMarkdown(draft.markdown);
     if (!parsed) return { error: 'Draf tidak tersedia. Muat ulang halaman.' };
 
+    await consumeAiQuota(profile.id);
     const sections = findKnowledgeSections(parsed.sections, question.data);
     if (!sections.length)
       return { preview: { answer: NO_KNOWLEDGE_ANSWER, sections: [] } };
@@ -125,7 +129,14 @@ export async function previewKnowledgeDraftAction(
         sections: sections.map((section) => section.heading),
       },
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof QuotaError) {
+      return {
+        error: error.message,
+        status: error.status,
+        retryAfter: error.retryAfter,
+      };
+    }
     return { error: 'Pratinjau gagal. Coba kirim ulang pertanyaan.' };
   }
 }

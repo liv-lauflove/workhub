@@ -1,4 +1,5 @@
 import 'server-only';
+import { consumeAiQuota } from '@/lib/security-quota';
 import type { createClient } from '@/lib/supabase/server';
 import { MANAGEMENT_TEAM_ID } from '@/features/team/constants';
 import {
@@ -186,6 +187,21 @@ export async function executeAiChatTurn(
     trimmedPrompt,
     intent.category === 'workflow'
   );
+  const effectiveTeamId = serverIdentity.effectiveTeamId;
+  if (usesKnowledge && serverIdentity.context.userRole !== 'leader') {
+    throw new AiServiceError(
+      'Akses panduan AI dalam pilot ini tersedia untuk leader.',
+      403
+    );
+  }
+  if (usesKnowledge && (!effectiveTeamId || effectiveTeamId === 'all')) {
+    throw new AiServiceError(
+      'Pilih satu tim untuk mencari panduan kerja.',
+      400
+    );
+  }
+  await consumeAiQuota(serverIdentity.userId);
+
   const category = usesKnowledge ? 'workflow' : intent.category;
   const requiresWorkload = !usesKnowledge && intent.requiresWorkload;
   const ragKnowledgeHeader =
@@ -200,22 +216,7 @@ export async function executeAiChatTurn(
   let knowledgePrompt = '';
   let knowledgeDocumentId: string | undefined;
   let sources: KnowledgeSource[] | undefined;
-  if (usesKnowledge) {
-    const { effectiveTeamId, context } = serverIdentity;
-    if (context.userRole !== 'leader') {
-      throw new AiServiceError(
-        'Akses panduan AI dalam pilot ini tersedia untuk leader.',
-        403
-      );
-    }
-
-    if (!effectiveTeamId || effectiveTeamId === 'all') {
-      throw new AiServiceError(
-        'Pilih satu tim untuk mencari panduan kerja.',
-        400
-      );
-    }
-
+  if (usesKnowledge && effectiveTeamId) {
     const document = await getPublishedKnowledge(
       params.supabase,
       effectiveTeamId

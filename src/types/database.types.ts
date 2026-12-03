@@ -1008,6 +1008,10 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      consume_workhub_quota: {
+        Args: { p_key: string; p_limit: number; p_window_seconds: number };
+        Returns: { allowed: boolean; retry_after: number; remaining: number }[];
+      };
       clear_github_connection: {
         Args: { p_user_id: string };
         Returns: undefined;

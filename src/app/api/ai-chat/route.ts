@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
+import { QuotaError } from '@/lib/security-quota';
 import type { LlmProvider } from '@/features/ai/lib/llm-client';
 import type { ChatContextParams } from '@/features/ai/lib/prompt-templates';
 import {
@@ -101,6 +102,15 @@ export async function POST(request: NextRequest) {
       sources: result.sources,
     });
   } catch (err) {
+    if (err instanceof QuotaError) {
+      return NextResponse.json(
+        { success: false, error: err.message, retryAfter: err.retryAfter },
+        {
+          status: err.status,
+          headers: { 'Retry-After': String(err.retryAfter) },
+        }
+      );
+    }
     if (err instanceof AiServiceError) {
       return NextResponse.json(
         {
