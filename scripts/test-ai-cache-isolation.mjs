@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 const root = process.cwd();
 const requireProject = createRequire(path.join(root, 'package.json'));
 const ts = requireProject('typescript');
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'synthetic-ai-quota-test';
 
 function loadSource(relative, dependencies = {}, cache = new Map()) {
   const file = path.join(root, relative);
@@ -106,6 +107,9 @@ function createMockDbState() {
     ai_query_cache: [],
     ai_knowledge_documents: [],
     llmCalls: [],
+    quotaKeys: [],
+    deniedQuotaKeys: new Set(),
+    quotaUnavailable: false,
   };
 }
 
@@ -246,6 +250,26 @@ function createSupabaseClient(state, currentUserId, options = {}) {
   }
 
   return {
+    rpc(name, { p_key: key }) {
+      assert.equal(isAdmin, true);
+      assert.equal(name, 'consume_workhub_quota');
+      state.quotaKeys.push(key);
+      return {
+        abortSignal() {
+          return this;
+        },
+        async single() {
+          if (state.quotaUnavailable) {
+            return { data: null, error: { message: 'Synthetic RPC outage' } };
+          }
+          const allowed = !state.deniedQuotaKeys.has(key);
+          return {
+            data: { allowed, remaining: 0, retry_after: allowed ? 0 : 18 },
+            error: null,
+          };
+        },
+      };
+    },
     auth: {
       async getUser() {
         const profile = state.profiles.find((p) => p.id === currentUserId);
@@ -270,6 +294,7 @@ function createNextServerMock() {
       json(body, init) {
         return {
           status: init?.status ?? 200,
+          headers: new Headers(init?.headers),
           body,
           async json() {
             return body;
@@ -1234,6 +1259,7 @@ async function run() {
       },
       '@/lib/supabase/server': {
         createClient: async () => ({
+          ...createSupabaseClient(state, USER_MGMT),
           rpc: async (name, args) => {
             rpcCalls.push({ name, args });
             return { data: '00000000-0000-4000-8000-000000000999', error: null };
