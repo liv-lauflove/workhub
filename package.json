@@ -17,6 +17,7 @@
     "test:atomic-invitation-claim": "node scripts/test-atomic-invitation-claim.mjs",
     "test:ai-cache-isolation": "node scripts/test-ai-cache-isolation.mjs",
     "test:auth-rate-limit": "node scripts/test-auth-rate-limit.mjs",
+    "test:dashboard-csv": "node scripts/test-dashboard-csv.mjs",
     "db:seed": "node scripts/seed.mjs",
     "prepare": "husky"
   },
