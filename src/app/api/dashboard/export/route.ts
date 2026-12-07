@@ -11,7 +11,7 @@ import type { QuarterFilter } from '@/features/dashboard/types/dashboard.types';
 /**
  * GET /api/dashboard/export
  *
- * Generates and downloads a CSV export file containing executive summary,
+ * Generates a CSV or Excel workbook containing the executive summary,
  * quarterly metrics, priority breakdown, team workload, and task items.
  * (PRD §9.5, Issue #33)
  */
@@ -105,31 +105,46 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // 5. Generate formatted CSV string
-    const csvContent = generateDashboardCsv(
-      exportData.performanceData,
-      exportData.tasks,
-      profile.full_name || user.email || 'Pengguna'
-    );
+    const { performanceData, tasks } = exportData;
+    const exporterName = profile.full_name || user.email || 'Pengguna';
+    const format = searchParams.get('format') === 'xlsx' ? 'xlsx' : 'csv';
+    let content: BodyInit;
+    let contentType: string;
+    if (format === 'xlsx') {
+      const { generateDashboardWorkbook } =
+        await import('@/features/dashboard/lib/export-workbook');
+      const workbook = await generateDashboardWorkbook(
+        performanceData,
+        tasks,
+        exporterName
+      );
+      content = new Uint8Array(workbook).buffer;
+      contentType =
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    } else {
+      content = generateDashboardCsv(performanceData, tasks, exporterName);
+      contentType = 'text/csv; charset=utf-8';
+    }
 
-    // 6. Build file name: laporan-performa-[quarter]-[team].csv
-    const sanitizedQuarter =
-      exportData.performanceData.currentQuarter.label.replace(/\s+/g, '-');
-    const sanitizedTeam = exportData.performanceData.teamName
+    const sanitizedQuarter = performanceData.currentQuarter.label.replace(
+      /\s+/g,
+      '-'
+    );
+    const sanitizedTeam = performanceData.teamName
       .toLowerCase()
       .replace(/[^a-z0-9]/gi, '-');
-    const filename = `laporan-performa-${sanitizedQuarter}-${sanitizedTeam}.csv`;
+    const filename = `laporan-performa-${sanitizedQuarter}-${sanitizedTeam}.${format}`;
 
-    return new NextResponse(csvContent, {
+    return new NextResponse(content, {
       status: 200,
       headers: {
-        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Type': contentType,
         'Content-Disposition': `attachment; filename="${filename}"`,
         'Cache-Control': 'no-store, max-age=0',
       },
     });
   } catch (error) {
-    console.error('Error generating dashboard CSV export:', error);
+    console.error('Error generating dashboard export:', error);
     return NextResponse.json(
       { error: 'Gagal men-generate file ekspor laporan performa.' },
       { status: 500 }
