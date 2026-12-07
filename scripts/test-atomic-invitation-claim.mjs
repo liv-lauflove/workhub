@@ -444,6 +444,7 @@ function createAuthActionsFixture(signInResult, rpcHandler = null) {
   };
 
   const actions = loadSource('src/features/auth/actions/auth.actions.ts', {
+    '@/lib/security-quota': { consumeAuthQuota: async () => {} },
     '@/lib/supabase/server': {
       createClient: async () => mockSupabase,
     },

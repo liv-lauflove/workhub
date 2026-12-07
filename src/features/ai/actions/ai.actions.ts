@@ -1,6 +1,7 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
+import { consumeAiQuota, QuotaError } from '@/lib/security-quota';
 import type { ActionState } from '@/types/global';
 import {
   computeTextDigest,
@@ -50,6 +51,15 @@ export interface SendAiChatMessageOutput {
   sources?: KnowledgeSource[];
 }
 
+function quotaFailure(error: QuotaError) {
+  return {
+    success: false as const,
+    error: { _form: [error.message] },
+    status: error.status,
+    retryAfter: error.retryAfter,
+  };
+}
+
 /**
  * Server action to handle user chat messages sent to the AI assistant.
  * Uses unified server-derived identity context, cache-first lookup, and owner isolation (Issue #43 / #149).
@@ -96,6 +106,7 @@ export async function sendAiChatMessageAction(
       },
     };
   } catch (error) {
+    if (error instanceof QuotaError) return quotaFailure(error);
     if (error instanceof AiServiceError) {
       return {
         success: false,
@@ -166,6 +177,7 @@ export async function predictTaskPriorityAction(
       };
     }
 
+    await consumeAiQuota(user.id);
     const promptText = buildTaskPriorityPrompt({
       title: trimmedTitle,
       description: input.description,
@@ -258,6 +270,7 @@ export async function predictTaskPriorityAction(
       },
     };
   } catch (error) {
+    if (error instanceof QuotaError) return quotaFailure(error);
     console.error('Error in predictTaskPriorityAction:', error);
     // Graceful fallback heuristics so user experience in task dialog is never broken
     const fallback = generateFallbackPrediction(
