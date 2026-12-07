@@ -22,6 +22,7 @@ jobs:
         cache: 'pnpm'
     - run: pnpm install --frozen-lockfile
     - run: pnpm run test
+    - run: pnpm run test:dashboard-workbook
     - run: pnpm run test:profile-permissions
     - run: pnpm run test:task-kanban-checklist
     - run: pnpm run test:task-attachments
