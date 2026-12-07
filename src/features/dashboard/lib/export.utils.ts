@@ -7,19 +7,30 @@ import type {
   DashboardExportTaskItem,
 } from '../types/dashboard.types';
 
-/**
- * Escapes a cell value according to RFC 4180 standards.
- */
+function quoteCsvText(text: string): string {
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+// Spreadsheets may ignore leading whitespace and control characters before a formula.
+const formulaPrefix = /^[\s\p{Cc}\p{Cf}]*[=+@＝＋－＠-]/u;
+
 export function escapeCsvCell(value: unknown): string {
-  if (value === null || value === undefined) {
-    return '""';
+  const text = String(value ?? '');
+  if (typeof value !== 'number' && text !== '-' && formulaPrefix.test(text)) {
+    return quoteCsvText('\t' + text);
   }
-  const str = String(value);
-  // If the cell contains quotes, commas, or newlines, enclose in quotes and escape quotes with double quotes
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
+  return quoteCsvText(text);
+}
+
+type ReportCell = string | number | { percent: number } | { heading: string };
+
+function renderReportCell(cell: ReportCell): string {
+  if (typeof cell === 'object' && cell !== null) {
+    return 'percent' in cell
+      ? quoteCsvText(`${Number(cell.percent)}%`)
+      : quoteCsvText(`--- ${cell.heading} ---`);
   }
-  return `"${str}"`;
+  return escapeCsvCell(cell);
 }
 
 /**
@@ -48,7 +59,7 @@ export function generateDashboardCsv(
   tasks: DashboardExportTaskItem[],
   exporterName?: string
 ): string {
-  const rows: string[][] = [];
+  const rows: ReportCell[][] = [];
 
   const {
     teamName,
@@ -79,26 +90,26 @@ export function generateDashboardCsv(
   rows.push([]); // Empty row separator
 
   // 2. Metric Summary (KPIs)
-  rows.push(['--- RINGKASAN METRIK PERFORMA (KPIS) ---']);
+  rows.push([{ heading: 'RINGKASAN METRIK PERFORMA (KPIS)' }]);
   rows.push(['Metrik', 'Nilai', 'Keterangan']);
   rows.push([
     'Total Tugas (Kuartal Ini)',
-    String(metrics.totalTasks),
+    metrics.totalTasks,
     'Total tugas aktif maupun selesai pada kuartal ini',
   ]);
   rows.push([
     'Tugas Selesai (Done)',
-    String(metrics.completedTasks),
+    metrics.completedTasks,
     'Tugas yang telah rampung',
   ]);
   rows.push([
     'Tugas Berjalan (In Progress/To Do)',
-    String(metrics.inProgressTasks),
+    metrics.inProgressTasks,
     'Tugas yang masih dalam pengerjaan',
   ]);
   rows.push([
     'Persentase Penyelesaian',
-    `${metrics.completionRate}%`,
+    { percent: metrics.completionRate },
     'Tingkat keberhasilan penyelesaian tugas',
   ]);
   rows.push([
@@ -108,50 +119,50 @@ export function generateDashboardCsv(
   ]);
   rows.push([
     'Total Milestone Terkait',
-    String(metrics.totalMilestones),
+    metrics.totalMilestones,
     'Milestone strategis tim',
   ]);
   rows.push([
     'Kapasitas Rata-rata Tim',
-    `${metrics.teamCapacityPercentage}%`,
+    { percent: metrics.teamCapacityPercentage },
     'Persentase utilisasi kapasitas beban kerja',
   ]);
   rows.push([
     'Anggota Overload',
-    String(metrics.overloadedMembersCount),
+    metrics.overloadedMembersCount,
     'Anggota yang kapasitasnya melebihi ambang batas aman',
   ]);
   rows.push([]);
 
   // 3. Priority Distribution
-  rows.push(['--- DISTRIBUSI PRIORITAS TUGAS ---']);
+  rows.push([{ heading: 'DISTRIBUSI PRIORITAS TUGAS' }]);
   rows.push(['Tingkat Prioritas', 'Jumlah Tugas', 'Persentase']);
   const totalPri = Math.max(priorityDistribution.total, 1);
   rows.push([
     'Urgent / Critical',
-    String(priorityDistribution.urgent),
-    `${Math.round((priorityDistribution.urgent / totalPri) * 100)}%`,
+    priorityDistribution.urgent,
+    { percent: Math.round((priorityDistribution.urgent / totalPri) * 100) },
   ]);
   rows.push([
     'High',
-    String(priorityDistribution.high),
-    `${Math.round((priorityDistribution.high / totalPri) * 100)}%`,
+    priorityDistribution.high,
+    { percent: Math.round((priorityDistribution.high / totalPri) * 100) },
   ]);
   rows.push([
     'Medium',
-    String(priorityDistribution.medium),
-    `${Math.round((priorityDistribution.medium / totalPri) * 100)}%`,
+    priorityDistribution.medium,
+    { percent: Math.round((priorityDistribution.medium / totalPri) * 100) },
   ]);
   rows.push([
     'Low',
-    String(priorityDistribution.low),
-    `${Math.round((priorityDistribution.low / totalPri) * 100)}%`,
+    priorityDistribution.low,
+    { percent: Math.round((priorityDistribution.low / totalPri) * 100) },
   ]);
-  rows.push(['Total', String(priorityDistribution.total), '100%']);
+  rows.push(['Total', priorityDistribution.total, '100%']);
   rows.push([]);
 
   // 4. Member Capacity Utilization
-  rows.push(['--- KAPASITAS BEBAN KERJA ANGGOTA TIM ---']);
+  rows.push([{ heading: 'KAPASITAS BEBAN KERJA ANGGOTA TIM' }]);
   rows.push([
     'Nama Anggota',
     'Role',
@@ -166,8 +177,8 @@ export function generateDashboardCsv(
       rows.push([
         member.fullName,
         member.role === 'leader' ? 'Team Leader' : 'Team Member',
-        String(member.totalWeight),
-        `${member.capacityPercentage}%`,
+        member.totalWeight,
+        { percent: member.capacityPercentage },
         member.isOverloaded ? 'OVERLOAD (>100%)' : 'Aman (Normal)',
       ]);
     }
@@ -175,7 +186,7 @@ export function generateDashboardCsv(
   rows.push([]);
 
   // 5. Itemized Task List
-  rows.push(['--- DAFTAR RINCIAN TUGAS PERIODE KUARTAL INI ---']);
+  rows.push([{ heading: 'DAFTAR RINCIAN TUGAS PERIODE KUARTAL INI' }]);
   rows.push([
     'No',
     'Judul Tugas',
@@ -201,7 +212,7 @@ export function generateDashboardCsv(
   } else {
     tasks.forEach((task, idx) => {
       rows.push([
-        String(idx + 1),
+        idx + 1,
         task.title,
         task.projectName || 'Tanpa Project',
         task.assigneeName || 'Belum Ditugaskan',
@@ -215,6 +226,7 @@ export function generateDashboardCsv(
 
   // Prepend UTF-8 Byte Order Mark (\uFEFF) and join lines with CRLF
   const csvContent =
-    '\uFEFF' + rows.map((row) => row.map(escapeCsvCell).join(',')).join('\r\n');
+    '\uFEFF' +
+    rows.map((row) => row.map(renderReportCell).join(',')).join('\r\n');
   return csvContent;
 }
