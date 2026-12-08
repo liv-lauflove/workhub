@@ -7,6 +7,7 @@ import {
   getTeamWorkload,
   getMemberWorkload,
 } from '../queries/workload.queries';
+import { WorkloadAuthorizationError } from '../lib/workload-scope';
 import type {
   TeamWorkloadSummary,
   MemberWorkload,
@@ -51,6 +52,13 @@ export async function getTeamWorkloadAction(
       data: workload,
     };
   } catch (err: unknown) {
+    if (err instanceof WorkloadAuthorizationError) {
+      return {
+        success: false,
+        error: { _form: [err.message] },
+      };
+    }
+
     const message =
       err instanceof Error
         ? err.message
@@ -97,6 +105,13 @@ export async function getMemberWorkloadAction(
       data: memberWorkload,
     };
   } catch (err: unknown) {
+    if (err instanceof WorkloadAuthorizationError) {
+      return {
+        success: false,
+        error: { _form: [err.message] },
+      };
+    }
+
     const message =
       err instanceof Error
         ? err.message

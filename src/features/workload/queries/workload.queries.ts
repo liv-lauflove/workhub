@@ -17,6 +17,11 @@ import {
   type CriticalWatchlistTask,
   type DualTrackProgress,
 } from '../types/workload.types';
+import {
+  WorkloadAuthorizationError,
+  assertCanReadMemberWorkload,
+  resolveAuthorizedWorkloadTeamScope,
+} from '../lib/workload-scope';
 
 interface RawMemberTaskForPulse {
   id: string;
@@ -153,26 +158,31 @@ export async function getTeamWorkload(
   } = await supabase.auth.getUser();
 
   if (authError || !user) {
-    throw new Error('Sesi autentikasi tidak valid atau telah berakhir.');
+    throw new WorkloadAuthorizationError(
+      'Sesi autentikasi tidak valid atau telah berakhir.',
+      401
+    );
   }
 
-  // 1. Determine teamId
-  let teamId = targetTeamId;
-  if (!teamId) {
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('team_id')
-      .eq('id', user.id)
-      .single();
+  // 1. Derive authoritative caller profile and enforce team scope on the server (Issue #157)
+  const { data: callerProfile } = await supabase
+    .from('profiles')
+    .select('team_id, role')
+    .eq('id', user.id)
+    .maybeSingle();
 
-    teamId = profile?.team_id || undefined;
-  }
+  const { effectiveTeamId: teamId, isAllTeams } =
+    resolveAuthorizedWorkloadTeamScope(
+      {
+        teamId: callerProfile?.team_id || null,
+        role: callerProfile?.role || null,
+      },
+      targetTeamId
+    );
 
   if (!teamId) {
     return null;
   }
-
-  const isAllTeams = teamId === 'all';
 
   // Parallel fetch: team details + members (independent queries)
   let membersQuery = supabase
@@ -419,16 +429,41 @@ export async function getMemberWorkload(
 ): Promise<MemberWorkload | null> {
   const supabase = await createClient();
 
-  // 1. Fetch user profile
-  const { data: member, error: profileError } = await supabase
-    .from('profiles')
-    .select('id, full_name, avatar_url, role, team_id, github_username')
-    .eq('id', userId)
-    .single();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    throw new WorkloadAuthorizationError(
+      'Sesi autentikasi tidak valid atau telah berakhir.',
+      401
+    );
+  }
+
+  // 1. Fetch caller & target profiles to verify team boundary authorization (Issue #157)
+  const [{ data: callerProfile }, { data: member, error: profileError }] =
+    await Promise.all([
+      supabase
+        .from('profiles')
+        .select('team_id, role')
+        .eq('id', user.id)
+        .maybeSingle(),
+      supabase
+        .from('profiles')
+        .select('id, full_name, avatar_url, role, team_id, github_username')
+        .eq('id', userId)
+        .single(),
+    ]);
 
   if (profileError || !member) {
     return null;
   }
+
+  assertCanReadMemberWorkload(
+    { userId: user.id, teamId: callerProfile?.team_id || null },
+    { userId: member.id, teamId: member.team_id || null }
+  );
 
   // 2. Fetch baseline points for the member's team
   let baselinePoints = DEFAULT_BASELINE_POINTS;
@@ -577,15 +612,28 @@ export async function getTeamCriticalWatchlist(
     return [];
   }
 
-  let teamId = targetTeamId;
-  if (!teamId) {
-    const { data: profile } = await supabase
-      .from('profiles')
-      .select('team_id')
-      .eq('id', user.id)
-      .single();
+  const { data: callerProfile } = await supabase
+    .from('profiles')
+    .select('team_id, role')
+    .eq('id', user.id)
+    .maybeSingle();
 
-    teamId = profile?.team_id || undefined;
+  let scope;
+  try {
+    scope = resolveAuthorizedWorkloadTeamScope(
+      {
+        teamId: callerProfile?.team_id || null,
+        role: callerProfile?.role || null,
+      },
+      targetTeamId
+    );
+  } catch {
+    return [];
+  }
+
+  const { effectiveTeamId: teamId, isAllTeams } = scope;
+  if (!teamId) {
+    return [];
   }
 
   // Fetch High and Critical priority tasks with deadlines
@@ -623,7 +671,7 @@ export async function getTeamCriticalWatchlist(
     .not('due_date', 'is', null)
     .in('priority', ['high', 'critical', 'urgent']);
 
-  if (teamId && teamId !== 'all') {
+  if (!isAllTeams) {
     // Filter tasks where project belongs to this team
     const { data: teamProjects } = await supabase
       .from('projects')
@@ -631,9 +679,10 @@ export async function getTeamCriticalWatchlist(
       .eq('team_id', teamId);
 
     const projectIds = (teamProjects || []).map((p) => p.id);
-    if (projectIds.length > 0) {
-      query = query.in('project_id', projectIds);
+    if (projectIds.length === 0) {
+      return [];
     }
+    query = query.in('project_id', projectIds);
   }
 
   const { data: tasks, error } = await query;
