@@ -5,6 +5,8 @@ FROM node-base AS base
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN npm install --global "$(node -p 'require("./package.json").packageManager')" \
     && HUSKY=0 pnpm install --frozen-lockfile
+# The exact CLI is already installed. Use it even when the registry is offline.
+ENV pnpm_config_pm_on_fail=ignore
 
 FROM base AS dev
 ENV NODE_ENV=development
