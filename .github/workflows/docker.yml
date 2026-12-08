@@ -1,0 +1,31 @@
+name: Docker image verification
+
+on:
+  pull_request:
+    branches: [dev, master]
+    paths:
+      - '.dockerignore'
+      - 'Dockerfile*'
+      - 'docker-compose.yml'
+      - 'package.json'
+      - 'pnpm*.yaml'
+      - 'next.config.*'
+      - 'postcss.config.*'
+      - 'tsconfig.json'
+      - 'scripts/test-docker-build-context.sh'
+      - '.github/workflows/docker.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    name: Verify Docker context and runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/test-docker-build-context.sh

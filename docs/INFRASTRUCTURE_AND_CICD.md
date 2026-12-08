@@ -32,6 +32,16 @@ Berikut daftar variabel lingkungan yang wajib dikonfigurasi pada lingkungan peng
 
 ---
 
+### Konfigurasi image Docker opsional
+
+Next.js menyertakan konfigurasi publik di bundel saat build. Perintah berikut mengambil URL dan kunci publik Supabase dari environment shell.
+
+```sh
+docker build -t workhub --build-arg NEXT_PUBLIC_SUPABASE_URL --build-arg NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY --build-arg NEXT_PUBLIC_SITE_URL .
+```
+
+Jika proyek memakai kunci anon, gunakan `NEXT_PUBLIC_SUPABASE_ANON_KEY` sebagai pengganti `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. Pasok kredensial server seperti `SUPABASE_SERVICE_ROLE_KEY` melalui konfigurasi rahasia platform saat kontainer dijalankan. Untuk pengujian lokal, `docker run --env-file <file-runtime> -p 3000:3000 workhub` membaca berkas konfigurasi saat startup.
+
 ### Kuota AI, login, dan registrasi
 
 Terapkan migrasi `20261203000000_shared_workhub_quota.sql` sebelum merilis aplikasi. Semua instance Next.js untuk satu lingkungan perlu memakai project Supabase dan service key yang sama. Penghitung memakai jendela 60 detik sejak permintaan pertama. Rotasi service key memulai penghitung baru.
