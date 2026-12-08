@@ -307,20 +307,28 @@ function createNextServerMock() {
 
 function createWorkloadMock(state) {
   return {
-    async getSanitizedTeamWorkloadContext(targetTeamId) {
+    async getSanitizedTeamWorkloadContext(targetTeamId, options) {
       const team = state.teams.find((t) => t.id === targetTeamId);
       const label =
         targetTeamId === 'all'
           ? 'Semua Tim (BSA Tech)'
           : team?.name || 'Tim Aktif';
       return {
+        mode: options?.mode ?? 'aggregate',
         teamName: label,
         totalMembers: 2,
         availableCount: 1,
+        normalCount: 1,
         overloadCount: 0,
+        teamCapacityPercentage: 40,
+        totalActiveTasks: 2,
         members: [],
+        localAliasMap: {},
         formattedContextString: `[LIVE WORKLOAD FOR ${label}]`,
       };
+    },
+    restoreWorkloadAliasesInReply(reply) {
+      return reply;
     },
   };
 }
@@ -378,9 +386,16 @@ function buildModuleDeps(state, actorRef, options = {}) {
       const teamMatch = opts.systemPrompt?.match(/- Team: (.+)/);
       const quarterMatch = opts.systemPrompt?.match(/- Quarter: (.+)/);
 
+      // Issue #157: Personal names must never be sent in outbound LLM systemPrompt
+      assert.equal(
+        userMatch,
+        null,
+        'Outbound LLM systemPrompt must not include personal - User: header'
+      );
+
       return {
         text: [
-          `Reply for ${userMatch?.[1] ?? 'unknown'}`,
+          `Reply for actor=${actorRef.id}`,
           `role=${roleMatch?.[1] ?? 'unknown'}`,
           `team=${teamMatch?.[1] ?? 'none'}`,
           `quarter=${quarterMatch?.[1] ?? 'none'}`,
@@ -512,8 +527,9 @@ async function run() {
   assert.equal(resA1.body.isCached, false);
   assert.match(
     resA1.body.reply,
-    /Reply for Alice Alpha \| role=member \| team=Alpha Squad/
+    new RegExp(`Reply for actor=${USER_ALICE} \\| role=member \\| team=Alpha Squad`)
   );
+  assert.doesNotMatch(state.llmCalls[0].systemPrompt, /Alice Alpha/);
   assert.equal(state.llmCalls.length, 1);
 
   const resA2 = await routeRag.POST(
@@ -542,8 +558,9 @@ async function run() {
   assert.equal(resB1.body.isCached, false);
   assert.match(
     resB1.body.reply,
-    /Reply for Bob Beta \| role=member \| team=Beta Squad/
+    new RegExp(`Reply for actor=${USER_BOB} \\| role=member \\| team=Beta Squad`)
   );
+  assert.doesNotMatch(state.llmCalls[1].systemPrompt, /Bob Beta/);
   assert.equal(state.llmCalls.length, 2);
   ok('Bob (Beta Squad) never shares or sees Alice private cache');
 
@@ -560,8 +577,11 @@ async function run() {
   assert.equal(resC1.body.isCached, false);
   assert.match(
     resC1.body.reply,
-    /Reply for Charlie Alpha \| role=member \| team=Alpha Squad/
+    new RegExp(
+      `Reply for actor=${USER_CHARLIE} \\| role=member \\| team=Alpha Squad`
+    )
   );
+  assert.doesNotMatch(state.llmCalls[2].systemPrompt, /Charlie Alpha/);
   assert.equal(state.llmCalls.length, 3);
   ok('Same-team user Charlie never receives Alice personal cached response');
 
@@ -585,7 +605,9 @@ async function run() {
   assert.equal(resSpoof1.status, 200);
   assert.match(
     resSpoof1.body.reply,
-    /Reply for Alice Alpha \| role=member \| team=Alpha Squad \| quarter=2026-Q4/
+    new RegExp(
+      `Reply for actor=${USER_ALICE} \\| role=member \\| team=Alpha Squad \\| quarter=2026-Q4`
+    )
   );
   assert.doesNotMatch(resSpoof1.body.reply, /Spoofed Superadmin|Management/);
 
