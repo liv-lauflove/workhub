@@ -378,7 +378,7 @@ Total durasi adalah 4 bulan dengan evaluasi via demo mingguan tiap Senin. Pembag
 ## 19. Open Questions
 
 1. Apakah Auth final pakai Supabase Auth saja, atau tetap butuh NextAuth di atasnya?
-2. Apakah Member juga boleh akses chatbot AI, atau fitur ini khusus Leader?
+2. ~~Apakah Member juga boleh akses chatbot AI, atau fitur ini khusus Leader?~~ **Diputuskan (Issue #157 / Audit S12):** Member **boleh** mengakses chatbot AI pada cakupan **timnya sendiri saja** dengan konteks beban kerja **agregasi level tim** (tanpa rincian per individu). Rincian kapasitas per slot anggota (beralias ke model LLM + pemetaan nama lokal di server) hanya diberikan untuk **Leader** (tim sendiri) dan **Management** (tim sendiri, tim valid tertentu, atau `all`), sedangkan panduan SOP tim (Issue #171) khusus Leader. Akun tanpa tim dilarang meminta cakupan tim/`all` dan tidak menerima data beban kerja tim mana pun. Lihat [`SECURITY_AI_SCOPE_AND_WORKLOAD.md`](./SECURITY_AI_SCOPE_AND_WORKLOAD.md).
 3. Apakah kolom Kanban default direplikasi otomatis ke Project baru, atau harus dibuat manual tiap kali?
 4. Apakah dibutuhkan role tambahan (mis. Admin lintas-tim) di luar Leader/Member?
 5. Snapshot historis workload: dibutuhkan sekarang atau cukup dihitung on-the-fly dulu untuk MVP?
