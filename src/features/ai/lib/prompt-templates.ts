@@ -50,7 +50,7 @@ Always format quantitative data clearly with markdown tables or bulleted metrics
 export const DEFAULT_SYSTEM_PROMPT = SYSTEM_PROMPTS.engineeringManager;
 
 export const PROMPT_VERSIONS = {
-  engineeringManager: 'eng-manager-v2',
+  engineeringManager: 'eng-manager-v3',
   dataAnalyst: 'data-analyst-v2',
   taskPriority: 'priority-pred-v2',
 } as const;
@@ -124,7 +124,9 @@ export interface ChatContextParams {
 }
 
 /**
- * Builds a contextual system prompt header injecting current user and workspace context.
+ * Builds a minimized contextual system prompt header injecting only non-PII
+ * server-derived workspace metadata (role, team scope, and validated quarter).
+ * Personal display names and emails are intentionally excluded from outbound LLM payloads (Issue #157).
  */
 export function buildSystemPromptWithContext(
   basePrompt: string = DEFAULT_SYSTEM_PROMPT,
@@ -135,7 +137,6 @@ export function buildSystemPromptWithContext(
   }
 
   const contextLines: string[] = [];
-  if (context.userName) contextLines.push(`- User: ${context.userName}`);
   if (context.userRole) contextLines.push(`- Role: ${context.userRole}`);
   if (context.teamName) contextLines.push(`- Team: ${context.teamName}`);
   if (context.currentQuarter)

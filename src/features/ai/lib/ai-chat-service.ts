@@ -1,7 +1,10 @@
 import 'server-only';
 import { consumeAiQuota } from '@/lib/security-quota';
 import type { createClient } from '@/lib/supabase/server';
-import { MANAGEMENT_TEAM_ID } from '@/features/team/constants';
+import {
+  WorkloadAuthorizationError,
+  resolveAuthorizedWorkloadTeamScope,
+} from '@/features/workload/lib/workload-scope';
 import {
   DEFAULT_SYSTEM_PROMPT,
   PROMPT_VERSIONS,
@@ -19,7 +22,11 @@ import {
   buildRagPromptHeader,
   type RagQueryCategory,
 } from '../rag/knowledge-extractor';
-import { getSanitizedTeamWorkloadContext } from '../rag/workload-aggregator';
+import {
+  getSanitizedTeamWorkloadContext,
+  restoreWorkloadAliasesInReply,
+  type WorkloadPromptMode,
+} from '../rag/workload-aggregator';
 import { getPublishedKnowledge } from '../queries/team-knowledge.queries';
 import {
   findKnowledgeSections,
@@ -38,8 +45,7 @@ import {
 } from '../queries/ai-cache.queries';
 
 type SupabaseServerClient = Awaited<ReturnType<typeof createClient>>;
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const QUARTER_LABEL_REGEX = /^(?:Q[1-4](?:[\s-]\d{4})?|\d{4}[\s-]?Q[1-4])$/i;
 
 export class AiServiceError extends Error {
   status: number;
@@ -56,6 +62,7 @@ export interface ServerAiIdentityContext {
   userTeamId: string | null;
   effectiveTeamId: string | null;
   isManagement: boolean;
+  workloadMode: WorkloadPromptMode;
   context: ChatContextParams;
 }
 
@@ -81,9 +88,18 @@ export interface ExecuteAiChatTurnResult {
   usage?: InvokeLlmResult['usage'];
 }
 
+function sanitizeQuarterLabel(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim().slice(0, 32);
+  if (!trimmed || !QUARTER_LABEL_REGEX.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed.toUpperCase();
+}
+
 /**
- * Derives authoritative user role, display name, and team scope strictly from
+ * Derives authoritative user role, workload disclosure tier, and team scope strictly from
  * database profile records on the server, ignoring spoofable client identity fields.
+ * Personal names and emails are excluded from outbound LLM prompt context (Issue #157).
  */
 export async function resolveServerAiIdentityContext(
   supabase: SupabaseServerClient,
@@ -95,30 +111,33 @@ export async function resolveServerAiIdentityContext(
 ): Promise<ServerAiIdentityContext> {
   const { data: profile } = await supabase
     .from('profiles')
-    .select('full_name, role, team_id')
+    .select('role, team_id')
     .eq('id', user.id)
     .maybeSingle();
 
   const userTeamId = profile?.team_id || null;
-  const isManagement = userTeamId === MANAGEMENT_TEAM_ID;
+  const userRole = profile?.role === 'leader' ? 'leader' : 'member';
   const requestedTeamId = options?.requestedTeamId?.trim() || undefined;
 
-  if (requestedTeamId && !isManagement && requestedTeamId !== userTeamId) {
-    throw new AiServiceError(
-      'Forbidden: Anda tidak memiliki akses ke cakupan tim tersebut.',
-      403
+  let scope;
+  try {
+    scope = resolveAuthorizedWorkloadTeamScope(
+      { teamId: userTeamId, role: userRole },
+      requestedTeamId
     );
+  } catch (err) {
+    if (err instanceof WorkloadAuthorizationError) {
+      throw new AiServiceError(
+        err.status === 403
+          ? 'Forbidden: Anda tidak memiliki akses ke cakupan tim tersebut.'
+          : err.message,
+        err.status
+      );
+    }
+    throw err;
   }
 
-  if (
-    requestedTeamId &&
-    requestedTeamId !== 'all' &&
-    !UUID_REGEX.test(requestedTeamId)
-  ) {
-    throw new AiServiceError('ID tim tidak valid.', 400);
-  }
-
-  const effectiveTeamId = requestedTeamId || userTeamId;
+  const { effectiveTeamId, isManagement } = scope;
 
   let teamName: string | undefined;
   if (effectiveTeamId === 'all') {
@@ -129,24 +148,30 @@ export async function resolveServerAiIdentityContext(
       .select('name')
       .eq('id', effectiveTeamId)
       .maybeSingle();
+
+    if (requestedTeamId && !team) {
+      throw new AiServiceError('Tim yang diminta tidak ditemukan.', 400);
+    }
+
     teamName = team?.name || undefined;
   }
 
-  const sanitizedQuarter = options?.clientContext?.currentQuarter
-    ?.trim()
-    .slice(0, 32);
+  const sanitizedQuarter = sanitizeQuarterLabel(
+    options?.clientContext?.currentQuarter
+  );
+  const workloadMode: WorkloadPromptMode =
+    userRole === 'leader' ? 'aliased' : 'aggregate';
 
   return {
     userId: user.id,
     userTeamId,
     effectiveTeamId,
     isManagement,
+    workloadMode,
     context: {
-      userName:
-        profile?.full_name || user.email?.split('@')[0] || 'Pengguna Workhub',
-      userRole: profile?.role || 'member',
+      userRole,
       teamName,
-      currentQuarter: sanitizedQuarter || undefined,
+      currentQuarter: sanitizedQuarter,
     },
   };
 }
@@ -244,6 +269,7 @@ export async function executeAiChatTurn(
     JSON.stringify({
       promptVersion,
       effectiveTeamId: scopeTeamKey,
+      workloadMode: serverIdentity.workloadMode,
       category,
       basePromptWithContext,
       ragKnowledgeHeader,
@@ -294,14 +320,37 @@ export async function executeAiChatTurn(
     }
   }
 
-  // 5. Fetch live sanitized workload context when required
+  // 5. Fetch minimized live workload context when required (Issue #157)
   let workloadBlock = '';
+  let localWorkloadAliasMap: Record<string, string> = {};
   if (requiresWorkload || category === 'workload') {
-    const workloadSummary = await getSanitizedTeamWorkloadContext(
-      serverIdentity.effectiveTeamId || undefined
-    );
-    if (workloadSummary?.formattedContextString) {
-      workloadBlock = `\n\n${workloadSummary.formattedContextString}`;
+    if (!serverIdentity.effectiveTeamId) {
+      workloadBlock =
+        '\n\n[KONTEKS BEBAN KERJA]: Pengguna belum tergabung ke tim manapun sehingga tidak ada data beban kerja tim yang tersedia. Jelaskan secara sopan bahwa analisis beban kerja memerlukan keanggotaan tim.';
+    } else {
+      try {
+        const workloadSummary = await getSanitizedTeamWorkloadContext(
+          serverIdentity.effectiveTeamId,
+          { mode: serverIdentity.workloadMode }
+        );
+        if (workloadSummary?.formattedContextString) {
+          workloadBlock = `\n\n${workloadSummary.formattedContextString}`;
+          if (
+            serverIdentity.workloadMode === 'aliased' &&
+            workloadSummary.localAliasMap
+          ) {
+            localWorkloadAliasMap = workloadSummary.localAliasMap;
+          }
+        }
+      } catch (err) {
+        if (err instanceof WorkloadAuthorizationError) {
+          throw new AiServiceError(
+            'Forbidden: Anda tidak memiliki akses ke cakupan tim tersebut.',
+            err.status
+          );
+        }
+        throw err;
+      }
     }
   }
 
@@ -309,13 +358,19 @@ export async function executeAiChatTurn(
     knowledgePrompt ||
     `${basePromptWithContext}${ragKnowledgeHeader}${workloadBlock}`;
 
-  // 6. Invoke LLM
+  // 6. Invoke LLM (outbound payload never contains real member names or emails)
   const llmResult = await invokeLlm({
     prompt: trimmedPrompt,
     systemPrompt: compositeSystemPrompt,
     provider: llmTarget.provider,
     model: llmTarget.isSimulation ? undefined : llmTarget.model,
   });
+
+  // Locally restore pseudonymous member aliases only for authorized leader/Management replies
+  const finalReply =
+    serverIdentity.workloadMode === 'aliased'
+      ? restoreWorkloadAliasesInReply(llmResult.text, localWorkloadAliasMap)
+      : llmResult.text;
 
   // 7. Persist cache entry isolated by user, team, model, prompt version, and context
   if (!requiresWorkload) {
@@ -330,12 +385,12 @@ export async function executeAiChatTurn(
       promptVersion,
       queryHash,
       queryText: trimmedPrompt,
-      responseText: llmResult.text,
+      responseText: finalReply,
     });
   }
 
   return {
-    reply: llmResult.text,
+    reply: finalReply,
     isCached: false,
     provider: llmResult.provider,
     model: llmResult.model,
