@@ -1,43 +1,39 @@
-# 1. Base stage - Install dependencies
-FROM node:20-alpine AS base
+FROM node:22-alpine AS node-base
 WORKDIR /app
 
-# Install pnpm and dependencies using frozen lockfile
-COPY package.json pnpm-lock.yaml ./
-RUN npm install -g pnpm@12.3.4 && pnpm install --frozen-lockfile
+FROM node-base AS base
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN npm install --global "$(node -p 'require("./package.json").packageManager')" \
+    && HUSKY=0 pnpm install --frozen-lockfile
 
-# 2. Development stage for docker-compose local dev
-FROM node:20-alpine AS dev
-WORKDIR /app
+FROM base AS dev
 ENV NODE_ENV=development
 
-COPY --from=base /app/node_modules ./node_modules
 COPY . .
 
 EXPOSE 3000
 CMD ["pnpm", "run", "dev"]
 
-# 3. Builder stage for production builds
-FROM node:20-alpine AS builder
-WORKDIR /app
-COPY --from=base /app/node_modules ./node_modules
+FROM base AS builder
 COPY . .
 
-# Set environment variables for build step
+# Next.js inlines the public configuration into the client bundle during build.
+ARG NEXT_PUBLIC_SUPABASE_URL
+ARG NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+ARG NEXT_PUBLIC_SUPABASE_ANON_KEY
+ARG NEXT_PUBLIC_SITE_URL
+ARG NEXT_PUBLIC_APP_URL
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 
 RUN pnpm run build
 
-# 4. Production runner stage
-FROM node:20-alpine AS runner
-WORKDIR /app
-
+FROM node-base AS runner
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+RUN addgroup -S -g 1001 nodejs \
+    && adduser -S -u 1001 -G nodejs nextjs
 
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
