@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { ROUTES } from '@/config/routes';
 import { getUserProfile } from '@/features/auth/queries/auth.queries';
 import { getDashboardPerformance } from '@/features/dashboard/queries/dashboard.queries';
+import { MANAGEMENT_TEAM_ID } from '@/features/team/constants';
 import { getTeams } from '@/features/team/queries/team.queries';
 import { DashboardView } from '@/features/dashboard/components/dashboard-view';
 
@@ -60,7 +61,7 @@ export default async function DashboardPage({
 
   // 2. Resolve Management status inline (no extra query)
   const userTeam = teams.find((t) => t.id === profile.team_id);
-  const isManagement = userTeam?.name === 'Management';
+  const isManagement = profile.team_id === MANAGEMENT_TEAM_ID;
   const teamParam = resolvedParams.team || resolvedParams.teamId;
   const currentTab =
     teamParam || (isManagement ? 'all' : profile.team_id) || 'all';
@@ -73,11 +74,9 @@ export default async function DashboardPage({
       targetTeamId = 'all';
       teamName = 'Semua Tim (BSA Tech)';
     } else {
-      const targetTeam = teams.find(
-        (t) =>
-          t.id === currentTab ||
-          t.name.toLowerCase() === currentTab.toLowerCase()
-      );
+      const targetTeam =
+        teams.find((t) => t.id === currentTab) ??
+        teams.find((t) => t.name.toLowerCase() === currentTab.toLowerCase());
       targetTeamId = targetTeam ? targetTeam.id : 'all';
       teamName = targetTeam ? targetTeam.name : 'Semua Tim (BSA Tech)';
     }
@@ -107,7 +106,7 @@ export default async function DashboardPage({
               href={`/?team=all${querySuffix}`}
               className={cn(
                 'rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors',
-                currentTab === 'all'
+                targetTeamId === 'all'
                   ? 'bg-primary text-primary-foreground shadow-xs'
                   : 'bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground'
               )}
@@ -115,13 +114,11 @@ export default async function DashboardPage({
               Semua Tim
             </Link>
             {teams.map((t) => {
-              const isSelected =
-                currentTab === t.id ||
-                currentTab.toLowerCase() === t.name.toLowerCase();
+              const isSelected = targetTeamId === t.id;
               return (
                 <Link
                   key={t.id}
-                  href={`/?team=${t.name.toLowerCase()}${querySuffix}`}
+                  href={`/?team=${t.id}${querySuffix}`}
                   className={cn(
                     'rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors',
                     isSelected
