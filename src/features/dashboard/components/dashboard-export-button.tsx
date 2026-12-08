@@ -33,12 +33,12 @@ export function DashboardExportButton({
     try {
       const q = searchParams.get('q');
       const year = searchParams.get('year');
-      const team = searchParams.get('team') || searchParams.get('teamId');
+      const team = searchParams.get('team') ?? searchParams.get('teamId');
 
       const params = new URLSearchParams({ format });
       if (q) params.set('q', q);
       if (year) params.set('year', year);
-      if (team) params.set('team', team);
+      if (team !== null) params.set('team', team);
 
       const response = await fetch(`/api/dashboard/export?${params}`);
       const mime = response.headers

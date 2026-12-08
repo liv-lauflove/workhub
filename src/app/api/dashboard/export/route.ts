@@ -2,10 +2,8 @@ import { type NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/lib/supabase/server';
 import { getDashboardExportData } from '@/features/dashboard/queries/dashboard.queries';
 import { generateDashboardCsv } from '@/features/dashboard/lib/export.utils';
-import {
-  isManagementTeam,
-  getTeams,
-} from '@/features/team/queries/team.queries';
+import { MANAGEMENT_TEAM_ID } from '@/features/team/constants';
+import { getTeams } from '@/features/team/queries/team.queries';
 import type { QuarterFilter } from '@/features/dashboard/types/dashboard.types';
 
 /**
@@ -35,7 +33,7 @@ export async function GET(request: NextRequest) {
     // 2. Fetch user profile & team context
     const { data: profile } = await supabase
       .from('profiles')
-      .select('id, full_name, role, team_id')
+      .select('full_name, role, team_id, teams(name)')
       .eq('id', user.id)
       .single();
 
@@ -46,6 +44,13 @@ export async function GET(request: NextRequest) {
             'Kamu belum tergabung ke tim manapun untuk mengekspor data performa.',
         },
         { status: 400 }
+      );
+    }
+
+    if (profile.role !== 'leader') {
+      return NextResponse.json(
+        { error: 'Hanya leader yang dapat mengekspor laporan performa.' },
+        { status: 403 }
       );
     }
 
@@ -75,24 +80,37 @@ export async function GET(request: NextRequest) {
     };
 
     // 4. Resolve target team for export (Management multi-team support)
-    const teamParam = searchParams.get('team') || searchParams.get('teamId');
-    const isManagement = await isManagementTeam(profile.team_id);
+    const teamParam = searchParams.get('team') ?? searchParams.get('teamId');
     let targetTeamId = profile.team_id;
 
-    if (isManagement) {
-      if (teamParam === 'all') {
+    if (profile.team_id === MANAGEMENT_TEAM_ID) {
+      if (teamParam === null || teamParam === 'all') {
         targetTeamId = 'all';
-      } else if (teamParam) {
-        const teams = await getTeams();
-        const found = teams.find(
-          (t) =>
-            t.id === teamParam ||
-            t.name.toLowerCase() === teamParam.toLowerCase()
-        );
-        targetTeamId = found ? found.id : 'all';
       } else {
-        targetTeamId = 'all';
+        const teams = await getTeams();
+        const byId = teams.find((team) => team.id === teamParam);
+        const byName = teams.filter(
+          (team) => team.name.toLowerCase() === teamParam.toLowerCase()
+        );
+        const requestedTeam = byId ?? (byName.length === 1 ? byName[0] : null);
+        if (!requestedTeam) {
+          return NextResponse.json(
+            { error: 'Pilih tim yang valid untuk mengekspor laporan.' },
+            { status: 400 }
+          );
+        }
+        targetTeamId = requestedTeam.id;
       }
+    } else if (
+      teamParam !== null &&
+      (teamParam === 'all' ||
+        (teamParam !== profile.team_id &&
+          teamParam.toLowerCase() !== profile.teams?.name.toLowerCase()))
+    ) {
+      return NextResponse.json(
+        { error: 'Kamu hanya dapat mengekspor laporan tim sendiri.' },
+        { status: 403 }
+      );
     }
 
     // 5. Fetch aggregated performance and itemized tasks
