@@ -308,6 +308,7 @@ const TASK_ACTIVITY_LOG_SELECT_QUERY = `
   id,
   task_id,
   actor_id,
+  actor_type,
   field_name,
   old_value,
   new_value,
