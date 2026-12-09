@@ -44,14 +44,7 @@ export function InviteModal({
       const role = (formData.get('role') as 'leader' | 'member') || 'member';
       const targetTeamId = (formData.get('teamId') as string)?.trim() || teamId;
 
-      console.log('🚀 [InviteModal] Submitting form:', {
-        email,
-        role,
-        teamId: targetTeamId,
-      });
-
       const res = await inviteTeamMember({ email, role, teamId: targetTeamId });
-      console.log('🚀 [InviteModal] Response received:', res);
 
       if (res.success) {
         setOpen(false);
