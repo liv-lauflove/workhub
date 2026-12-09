@@ -271,6 +271,12 @@ export async function predictTaskPriorityAction(
     };
   } catch (error) {
     if (error instanceof QuotaError) return quotaFailure(error);
+    if (error instanceof AiServiceError) {
+      return {
+        success: false,
+        error: { _form: [error.message] },
+      };
+    }
     console.error('Error in predictTaskPriorityAction:', error);
     // Graceful fallback heuristics so user experience in task dialog is never broken
     const fallback = generateFallbackPrediction(
