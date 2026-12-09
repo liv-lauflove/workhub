@@ -61,11 +61,16 @@ update public.profiles
 set full_name = 'QA 158', role = 'member', team_id = 'b1580000-0000-4000-8000-000000000001'
 where id = 'a1580000-0000-4000-8000-000000000003';
 
-insert into public.milestones (id, title, status, pic_id) values
-  ('c1580000-0000-4000-8000-000000000001', 'Milestone 158', 'in_progress', 'a1580000-0000-4000-8000-000000000001');
+insert into public.milestones (id, title, start_date, target_date, status, pic_id, created_by) values (
+  'c1580000-0000-4000-8000-000000000001', 'Milestone 158', current_date, current_date + 30, 'in_progress',
+  'a1580000-0000-4000-8000-000000000001', 'a1580000-0000-4000-8000-000000000001'
+);
 
-insert into public.projects (id, milestone_id, team_id, name, status, pic_id) values
-  ('d1580000-0000-4000-8000-000000000001', 'c1580000-0000-4000-8000-000000000001', 'b1580000-0000-4000-8000-000000000001', 'Project 158', 'in_progress', 'a1580000-0000-4000-8000-000000000001');
+insert into public.projects (id, milestone_id, team_id, name, status, pic_id, created_by) values (
+  'd1580000-0000-4000-8000-000000000001', 'c1580000-0000-4000-8000-000000000001',
+  'b1580000-0000-4000-8000-000000000001', 'Project 158', 'in_progress',
+  'a1580000-0000-4000-8000-000000000001', 'a1580000-0000-4000-8000-000000000001'
+);
 
 insert into public.board_columns (id, project_id, name, position) values
   ('e1580000-0000-4000-8000-000000000001', 'd1580000-0000-4000-8000-000000000001', 'In Progress', 1),
