@@ -53,7 +53,7 @@ function computeMemberActivityPulse(
   member: { id: string; github_username?: string | null },
   rawTasks: RawMemberTaskForPulse[],
   activityLogs: Array<{
-    actor_id: string;
+    actor_id: string | null;
     task_id: string;
     created_at: string;
   }>,
