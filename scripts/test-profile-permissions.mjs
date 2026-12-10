@@ -36,6 +36,7 @@ function loadSource(relative, dependencies) {
 const { MANAGEMENT_TEAM_ID } = loadSource('src/features/team/constants.ts', {});
 const invitationUtils = loadSource('src/features/team/invitation-utils.ts', {});
 const teamScope = loadSource('src/features/team/team-scope.ts', {});
+const logSanitizer = loadSource('src/lib/log-sanitizer.ts', {});
 const teamA = 'b1450000-0000-4000-8000-000000000001';
 const teamB = 'b1450000-0000-4000-8000-000000000002';
 const userId = 'a1450000-0000-4000-8000-000000000001';
@@ -66,6 +67,7 @@ function fixture(actor, response) {
         throw new Error('Profile management must not bypass RPC authorization');
       },
     },
+    '@/lib/log-sanitizer': logSanitizer,
     '@/features/auth/queries/auth.queries': {
       getUserProfile: async () => actor,
     },

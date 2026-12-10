@@ -19,6 +19,7 @@
     "test:atomic-invitation-claim": "node scripts/test-atomic-invitation-claim.mjs",
     "test:ai-cache-isolation": "node scripts/test-ai-cache-isolation.mjs",
     "test:ai-scope": "node scripts/test-ai-scope-and-workload.mjs",
+    "test:audit-log": "node scripts/test-audit-log-and-redaction.mjs",
     "test:auth-rate-limit": "node scripts/test-auth-rate-limit.mjs",
     "test:dashboard-csv": "node scripts/test-dashboard-csv.mjs",
     "db:seed": "node scripts/seed.mjs",

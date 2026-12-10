@@ -30,6 +30,7 @@ jobs:
     - run: pnpm run test:atomic-invitation-claim
     - run: pnpm run test:ai-cache-isolation
     - run: pnpm run test:ai-scope
+    - run: pnpm run test:audit-log
     - run: pnpm run test:auth-rate-limit
     - run: pnpm run test:dashboard-csv
     - run: pnpm run test:github-oauth

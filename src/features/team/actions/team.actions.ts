@@ -2,6 +2,10 @@
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
+import {
+  redactSensitiveText,
+  summarizeInvitationForLog,
+} from '@/lib/log-sanitizer';
 import { revalidatePath } from 'next/cache';
 import { getUserProfile } from '@/features/auth/queries/auth.queries';
 import { isManagementTeam, MANAGEMENT_TEAM_ID } from '../queries/team.queries';
@@ -313,14 +317,8 @@ export async function inviteTeamMember(
     };
   }
 
-  console.log('🔥 [inviteTeamMember] Action received:', rawData);
-
   const parsed = inviteSchema.safeParse(rawData);
   if (!parsed.success) {
-    console.warn(
-      '❌ [inviteTeamMember] Validation failed:',
-      parsed.error.flatten().fieldErrors
-    );
     return {
       success: false,
       error: parsed.error.flatten().fieldErrors,
@@ -329,10 +327,8 @@ export async function inviteTeamMember(
 
   // Verify the current user is a leader of this team
   const profile = await getUserProfile();
-  console.log('👤 [inviteTeamMember] Current user profile:', profile);
 
   if (!profile) {
-    console.error('❌ [inviteTeamMember] No profile found for current user');
     return {
       success: false,
       error: { _form: ['Sesi Anda tidak valid. Silakan login kembali.'] },
@@ -340,10 +336,6 @@ export async function inviteTeamMember(
   }
 
   if (profile.role !== 'leader') {
-    console.error(
-      '❌ [inviteTeamMember] User is not a leader. Role:',
-      profile.role
-    );
     return {
       success: false,
       error: {
@@ -354,12 +346,6 @@ export async function inviteTeamMember(
 
   const isManagement = await isManagementTeam(profile.team_id);
   if (!isManagement && profile.team_id !== parsed.data.teamId) {
-    console.error(
-      '❌ [inviteTeamMember] Team mismatch:',
-      profile.team_id,
-      'vs',
-      parsed.data.teamId
-    );
     return {
       success: false,
       error: { _form: ['Anda tidak memiliki akses ke tim ini.'] },
@@ -377,7 +363,10 @@ export async function inviteTeamMember(
     .eq('status', 'pending');
 
   if (checkError) {
-    console.error('❌ [inviteTeamMember] Check existing error:', checkError);
+    console.error(
+      '[inviteTeamMember] Failed to check existing invitations:',
+      redactSensitiveText(checkError.message)
+    );
   }
 
   const records = Array.isArray(existingList)
@@ -400,7 +389,6 @@ export async function inviteTeamMember(
   }
 
   if (hasActivePending) {
-    console.warn('⚠️ [inviteTeamMember] Email already has pending invitation');
     return {
       success: false,
       error: { email: ['Email ini sudah memiliki undangan yang pending.'] },
@@ -410,7 +398,8 @@ export async function inviteTeamMember(
   // Generate a unique invitation token
   const token = crypto.randomUUID();
 
-  // Insert into team_invitations table using admin client with pending status
+  // Insert into team_invitations table using admin client with pending status.
+  // Select only `id` so the secret invitation token is never echoed back into logs.
   const { data: insertedData, error: insertError } = await admin
     .from('team_invitations')
     .insert({
@@ -421,20 +410,29 @@ export async function inviteTeamMember(
       token,
       status: 'pending',
     })
-    .select()
+    .select('id')
     .single();
 
   if (insertError) {
-    console.error('❌ [inviteTeamMember] Insert DB error:', insertError);
+    console.error(
+      '[inviteTeamMember] Failed to create invitation:',
+      redactSensitiveText(insertError.message)
+    );
     return {
       success: false,
       error: { _form: [insertError.message] },
     };
   }
 
-  console.log(
-    '✅ [inviteTeamMember] Successfully created pending invitation:',
-    insertedData
+  console.info(
+    '[inviteTeamMember] Created pending invitation',
+    summarizeInvitationForLog({
+      id: insertedData?.id,
+      teamId: parsed.data.teamId,
+      role: parsed.data.role,
+      status: 'pending',
+      actorId: profile.id,
+    })
   );
 
   revalidatePath('/team');

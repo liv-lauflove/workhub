@@ -16,7 +16,8 @@ export type Database = {
     Tables: {
       activity_log: {
         Row: {
-          actor_id: string;
+          actor_id: string | null;
+          actor_type: 'user' | 'system';
           created_at: string;
           field_name: string;
           id: string;
@@ -25,7 +26,8 @@ export type Database = {
           task_id: string;
         };
         Insert: {
-          actor_id: string;
+          actor_id?: string | null;
+          actor_type?: 'user' | 'system';
           created_at?: string;
           field_name: string;
           id?: string;
@@ -34,7 +36,8 @@ export type Database = {
           task_id: string;
         };
         Update: {
-          actor_id?: string;
+          actor_id?: string | null;
+          actor_type?: 'user' | 'system';
           created_at?: string;
           field_name?: string;
           id?: string;
