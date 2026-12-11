@@ -80,10 +80,25 @@ Setiap kali pengembang menjalankan `git commit`, hook `.husky/pre-commit` secara
 - `eslint --fix` dan `prettier --write` pada berkas kode (`.ts`, `.tsx`, `.js`, `.jsx`) yang di-_stage_.
 - Pemformatan otomatis pada berkas `.json`, `.css`, dan `.md`.
 
+### Pipeline GitHub Actions (Node 22.x & pnpm 12.3.4)
+
+Seluruh workflow CI diselaraskan ke **Node.js 22.x** dan versi `pnpm` pada `package.json` (`packageManager: pnpm@12.3.4`), dengan prinsip izin minimum (`permissions: contents: read`), `persist-credentials: false`, batas waktu (`timeout-minutes`), serta pemisahan tegas dari PR fork:
+
+- **`.github/workflows/ci.yml`** (`push` & `pull_request` ke `dev`/`master`): Menjalankan `pnpm install --frozen-lockfile`, `pnpm run lint`, dan `pnpm run build` menggunakan variabel dummy (tanpa secret produksi).
+- **`.github/workflows/test.yml`** (`push` & `pull_request` ke `dev`/`master`): Menjalankan `pnpm run test:runner-guards`, `pnpm run test` (runner _fail-closed_ untuk seluruh 16 suite regresi keamanan implementasi nyata), dan `pnpm run test:security-coverage`.
+- **`.github/workflows/security-verification.yml`** (`push`, `pull_request`, `workflow_dispatch`):
+  - Job **`security-scan`** (aman untuk fork PR, tanpa secret): Menjalankan `pnpm run test:deps-security`, `pnpm audit --prod --audit-level=critical`, ringkasan advisory lengkap ke _Step Summary_, validasi manifest SQL (`node scripts/run-staging-sql-tests.mjs --check-only`), dan `pnpm run test:security-coverage`.
+  - Job **`staging-db-verification`** (terisolasi pada GitHub Environment `staging`, **tidak berjalan pada `pull_request`/fork**, tidak memakai `pull_request_target`): Menjalankan 11 suite SQL `BEGIN; ... ROLLBACK;` terhadap `STAGING_SUPABASE_DB_URL` bila sudah dikonfigurasi, atau melapor `PENDING_STAGING_CONFIG` secara eksplisit saat masih pra-deployment.
+- **`.github/workflows/docker.yml`**: Verifikasi konteks build Docker dan runtime saat konfigurasi Docker berubah.
+
+Detail matriks cakupan pengujian, transparansi status pemindaian keamanan, dan daftar periksa aktivasi staging terdokumentasi di [`docs/SECURITY_CI_AND_VERIFICATION.md`](./SECURITY_CI_AND_VERIFICATION.md).
+
 ### Verifikasi Pra-Rilis & Skrip Pengujian
 
 Sebelum menggabungkan Pull Request ke `dev` atau `master`, wajib lulus pemeriksaan berikut:
 
-1. Jalankan `pnpm lint` dan pastikan 0 errors.
-2. Jalankan `pnpm build` untuk memastikan seluruh halaman statis, rute dinamis, dan Server Actions terkompilasi bersih dengan Next.js Turbopack.
-3. Gunakan endpoint `/api/health` untuk memantau ketersediaan layanan aplikasi setelah _deployment_.
+1. Jalankan `pnpm run test:runner-guards` dan `pnpm run test` (seluruh 16 suite regresi wajib lulus).
+2. Jalankan `pnpm run test:security-coverage` dan `node scripts/run-staging-sql-tests.mjs --check-only`.
+3. Jalankan `pnpm run lint` dan pastikan 0 errors.
+4. Jalankan `pnpm run build` untuk memastikan seluruh halaman statis, rute dinamis, dan Server Actions terkompilasi bersih dengan Next.js Turbopack.
+5. Gunakan endpoint `/api/health` untuk memantau ketersediaan layanan aplikasi setelah _deployment_.
