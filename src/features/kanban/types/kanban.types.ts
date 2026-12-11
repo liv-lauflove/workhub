@@ -59,5 +59,4 @@ export interface TaskMoveEvent {
 export interface UpdateTaskColumnInput {
   taskId: string;
   targetColumnId: string;
-  projectId?: string;
 }

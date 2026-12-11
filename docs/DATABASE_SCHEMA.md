@@ -218,6 +218,28 @@ Regresi Server Action dijalankan dengan `pnpm run test:task-kanban-checklist`, s
 pnpm exec supabase db query --linked --file supabase/tests/member-task-creation-and-done-rules.test.sql
 ```
 
+#### Pemeriksaan data sebelum migrasi Kanban #160
+
+Sebelum menerapkan `20261211000000_task_column_project_fk.sql`, jalankan kueri baca ini dengan akun migrasi agar seluruh task dalam database diperiksa.
+
+```sql
+select t.id as task_id, t.project_id as task_project_id, t.column_id, c.project_id as column_project_id
+from public.tasks t
+left join public.board_columns c on c.id = t.column_id
+where t.project_id is null or c.id is null or c.project_id <> t.project_id;
+```
+
+Hasil kosong berarti semua pasangan valid. Jika ada baris, tunda migrasi dan konfirmasikan project serta kolom tujuan dengan pemilik board. Catat ID dan posisi lama setiap task. Siapkan koreksi terpisah untuk ID yang sudah disepakati, pertahankan ID task beserta riwayatnya, lalu ulangi pemeriksaan. Task lama dengan project kosong perlu penanganan khusus karena trigger melindungi perubahan `tasks.project_id`.
+
+Migrasi mewajibkan `tasks.project_id` dan menghubungkan pasangan `tasks(column_id, project_id)` ke `board_columns(id, project_id)` melalui satu foreign key. PostgreSQL memvalidasi seluruh baris dan menolak perubahan yang akan memisahkan task dari kolom project-nya, termasuk saat dua transaksi berjalan bersamaan. Nama relasi `tasks_column_id_fkey` tetap tersedia untuk pembacaan board, detail task, dan workload.
+
+Setelah migrasi, jalankan kedua tes berikut di **Supabase dev/test**. Tes SQL menggunakan transaksi rollback. Tes Data API membutuhkan `.env.local` untuk project dev/test yang sama dengan Supabase CLI. Tes ini membuat akun dan board sintetis, menguji dua permintaan bersamaan, memeriksa poin workload, lalu membersihkan data uji.
+
+```sh
+pnpm exec supabase db query --linked --file supabase/tests/task-column-project.test.sql
+node --env-file=.env.local scripts/verify-task-column-project.mjs
+```
+
 ### Otorisasi lampiran task dan objek storage (Issue #147)
 
 - Fungsi helper otorisasi `public.can_view_task_attachment(target_task_id uuid)`, `public.can_upload_task_attachment(target_task_id uuid)`, dan `public.can_delete_task_attachment(target_attachment_id uuid)` berjalan sebagai `SECURITY DEFINER` dengan `search_path = public`.

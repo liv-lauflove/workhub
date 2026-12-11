@@ -29,7 +29,6 @@ import type { TeamMemberOption } from '@/features/tasks/components/task-assignee
 
 interface KanbanBoardProps {
   columns: BoardColumnWithTasks[];
-  projectId: string;
   teamMembers?: TeamMemberOption[];
 }
 
@@ -37,7 +36,6 @@ const emptySubscribe = () => () => {};
 
 export function KanbanBoard({
   columns: initialColumns,
-  projectId,
   teamMembers = [],
 }: KanbanBoardProps) {
   const router = useRouter();
@@ -248,7 +246,6 @@ export function KanbanBoard({
       updateTaskColumnAction({
         taskId: activeId,
         targetColumnId: overCol.id,
-        projectId,
       })
         .then((result) => {
           if (!result.success) {

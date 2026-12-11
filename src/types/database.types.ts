@@ -829,7 +829,7 @@ export type Database = {
           origin: Database['public']['Enums']['task_origin'];
           origin_note: string | null;
           priority: string;
-          project_id: string | null;
+          project_id: string;
           purpose: Database['public']['Enums']['task_purpose'];
           test_notes: string | null;
           test_status: Database['public']['Enums']['task_test_status'];
@@ -853,7 +853,7 @@ export type Database = {
           origin?: Database['public']['Enums']['task_origin'];
           origin_note?: string | null;
           priority?: string;
-          project_id?: string | null;
+          project_id: string;
           purpose?: Database['public']['Enums']['task_purpose'];
           test_notes?: string | null;
           test_status?: Database['public']['Enums']['task_test_status'];
@@ -877,7 +877,7 @@ export type Database = {
           origin?: Database['public']['Enums']['task_origin'];
           origin_note?: string | null;
           priority?: string;
-          project_id?: string | null;
+          project_id?: string;
           purpose?: Database['public']['Enums']['task_purpose'];
           test_notes?: string | null;
           test_status?: Database['public']['Enums']['task_test_status'];
@@ -909,10 +909,10 @@ export type Database = {
           },
           {
             foreignKeyName: 'tasks_column_id_fkey';
-            columns: ['column_id'];
+            columns: ['column_id', 'project_id'];
             isOneToOne: false;
             referencedRelation: 'board_columns';
-            referencedColumns: ['id'];
+            referencedColumns: ['id', 'project_id'];
           },
           {
             foreignKeyName: 'tasks_created_by_fkey';
