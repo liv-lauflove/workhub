@@ -141,7 +141,8 @@ create table board_columns (
   name        text not null,          -- Default: 'To Do', 'In Progress', 'Review', 'Done'
   position    int not null,
   is_default  boolean not null default false,
-  unique (project_id, position)
+  unique (project_id, position),
+  constraint board_columns_id_project_id_key unique (id, project_id)
 );
 
 -- ---------------------------------------------------------------------
@@ -151,8 +152,9 @@ create type task_origin as enum ('normal', 'cs_complaint');
 
 create table tasks (
   id              uuid primary key default gen_random_uuid(),
-  project_id      uuid references projects(id) on delete cascade,
-  column_id       uuid not null references board_columns(id),
+  project_id      uuid not null references projects(id) on delete cascade,
+  column_id       uuid not null,
+  constraint tasks_column_id_fkey foreign key (column_id, project_id) references board_columns(id, project_id),
   title           text not null,
   description     text,
   assignee_id     uuid references profiles(id) on delete set null,
