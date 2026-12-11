@@ -209,7 +209,6 @@ export function TaskDetailSidebar({
                 taskId={task.id}
                 currentColumnId={task.column_id}
                 currentColumnName={task.column?.name}
-                projectId={task.project_id}
                 availableColumns={availableColumns}
               />
             </div>

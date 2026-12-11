@@ -203,11 +203,7 @@ export function ProjectTasksView({
             Geser kartu secara horizontal atau drag-and-drop antar kolom untuk
             memperbarui tahap pengerjaan.
           </p>
-          <KanbanBoard
-            columns={columns}
-            projectId={projectId}
-            teamMembers={teamMembers}
-          />
+          <KanbanBoard columns={columns} teamMembers={teamMembers} />
         </div>
       )}
     </div>
