@@ -2,35 +2,46 @@ name: Test
 
 on:
   push:
-    branches: [ master, dev ]
+    branches: [master, dev]
   pull_request:
-    branches: [ master, dev ]
+    branches: [master, dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
+    name: Security & Authorization Regression Suite
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+
     steps:
-    - uses: actions/checkout@v4
-    - name: Setup pnpm
-      uses: pnpm/action-setup@v3
-      with:
-        version: 12
-    - name: Use Node.js
-      uses: actions/setup-node@v4
-      with:
-        node-version: '22.x'
-        cache: 'pnpm'
-    - run: pnpm install --frozen-lockfile
-    - run: pnpm run test
-    - run: pnpm run test:dashboard-workbook
-    - run: pnpm run test:dashboard-export-permissions
-    - run: pnpm run test:profile-permissions
-    - run: pnpm run test:task-kanban-checklist
-    - run: pnpm run test:task-attachments
-    - run: pnpm run test:atomic-invitation-claim
-    - run: pnpm run test:ai-cache-isolation
-    - run: pnpm run test:ai-scope
-    - run: pnpm run test:audit-log
-    - run: pnpm run test:auth-rate-limit
-    - run: pnpm run test:dashboard-csv
-    - run: pnpm run test:github-oauth
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: 'pnpm'
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Verify Fail-Closed Test Runner Guards
+        run: pnpm run test:runner-guards
+
+      - name: Run Mandatory Security Regression Suites (16 suites)
+        run: pnpm run test
+
+      - name: Verify Coverage Manifest & Publish Summary
+        run: pnpm run test:security-coverage
