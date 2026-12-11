@@ -130,9 +130,10 @@ function createTaskFixture({
             async maybeSingle() {
               if (table === 'projects') return { data: projectRow, error: null };
               if (table === 'profiles') return { data: actor, error: null };
-              if (table === 'board_columns')
-                return { data: columnRow, error: null };
-              if (table === 'tasks') return { data: taskRow, error: null };
+              if (table === 'board_columns' || table === 'tasks') {
+                const row = table === 'tasks' ? taskRow : columnRow;
+                return { data: row?.id === filters.id ? row : null, error: null };
+              }
               return { data: null, error: null };
             },
             async single() {
@@ -161,11 +162,13 @@ function createTaskFixture({
               return chain;
             },
             select() {
+              async function finish() {
+                writes.push({ table, op: 'update', payload, filters });
+                return updateResponse;
+              }
               return {
-                async single() {
-                  writes.push({ table, op: 'update', payload, filters });
-                  return updateResponse;
-                },
+                single: finish,
+                maybeSingle: finish,
               };
             },
           };
@@ -194,6 +197,7 @@ function createTaskFixture({
   };
 
   const server = { createClient: async () => client };
+  const cache = { revalidatePath: (route) => revalidated.push(route) };
   const invitationUtils = loadSource(
     'src/features/team/invitation-utils.ts',
     {}
@@ -212,7 +216,7 @@ function createTaskFixture({
         throw new Error('Task/checklist actions must not use admin client');
       },
     },
-    'next/cache': { revalidatePath: (route) => revalidated.push(route) },
+    'next/cache': cache,
     '../schemas/task.schema': taskSchemaModule,
     '@/lib/storage': {
       ATTACHMENTS_BUCKET: 'task-attachments',
@@ -232,7 +236,11 @@ function createTaskFixture({
     '@/features/team/queries/team.queries': teamQueries,
   });
 
-  return { actions, writes, revalidated };
+  const { updateTaskColumnAction } = loadSource(
+    'src/features/kanban/actions/kanban.actions.ts',
+    { '@/lib/supabase/server': server, 'next/cache': cache }
+  );
+  return { actions, updateTaskColumnAction, writes, revalidated };
 }
 
 let checks = 0;
@@ -415,6 +423,79 @@ for (const actor of [leaderA, managementLeader]) {
     /const\s+canCreateTask\s*=\s*isManagement\s*\|\|\s*!project\.team_id\s*\|\|\s*profile\.team_id\s*===\s*project\.team_id;/,
     'Project page must allow team members and Management to create tasks'
   );
+  checks++;
+}
+
+// Moves use the project stored on the task even when a client sends another ID.
+{
+  const nextColumn = 'e1460000-0000-4000-8000-000000000002';
+  const f = createTaskFixture({
+    actor: memberA,
+    taskRow: { id: taskId, project_id: projectA, column_id: colA },
+    columnRow: { id: nextColumn, project_id: projectA },
+    updateResponse: { data: { id: taskId, column_id: nextColumn }, error: null },
+  });
+  const result = await f.updateTaskColumnAction({
+    taskId,
+    targetColumnId: nextColumn,
+    projectId: projectB,
+  });
+  assert.deepEqual(result, {
+    success: true,
+    data: { id: taskId, columnId: nextColumn },
+  });
+  assert.equal(f.writes.length, 1);
+  assert.deepEqual(f.writes[0].filters, { id: taskId, project_id: projectA });
+  assert.equal(f.writes[0].payload.column_id, nextColumn);
+  assert.deepEqual(f.revalidated, [
+    `/projects/${projectA}`,
+    '/tasks',
+    `/tasks/${taskId}`,
+  ]);
+  checks++;
+}
+
+for (const options of [
+  { actor: null },
+  { taskRow: null },
+  { taskRow: { id: taskId, project_id: null } },
+  { columnRow: null },
+  { columnRow: { id: colB, project_id: projectB } },
+]) {
+  const f = createTaskFixture(options);
+  const result = await f.updateTaskColumnAction({
+    taskId,
+    targetColumnId: options.columnRow?.id ?? colA,
+    projectId: projectB,
+  });
+  assert.equal(result.success, false);
+  assert.deepEqual(f.writes, []);
+  assert.deepEqual(f.revalidated, []);
+  checks++;
+}
+
+// An RLS-filtered update, a workflow denial or a concurrent change cannot report a move.
+for (const code of [null, '42501', '23514', '23503']) {
+  const error = code ? { code, message: 'internal database details' } : null;
+  const f = createTaskFixture({ updateResponse: { data: null, error } });
+  const result = await f.updateTaskColumnAction({ taskId, targetColumnId: colA });
+  assert.equal(result.success, false);
+  assert.doesNotMatch(result.error._form[0], /internal database details/);
+  assert.deepEqual(f.revalidated, []);
+  checks++;
+}
+
+for (const message of [
+  'Task harus menyelesaikan tahap development dan lulus review pengujian QA sebelum dipindahkan ke kolom Done.',
+  'Seluruh checklist subtask pengujian wajib diselesaikan sebelum task dinyatakan Passed QA atau dipindahkan ke kolom Done.',
+]) {
+  const f = createTaskFixture({
+    updateResponse: { data: null, error: { code: '23514', message } },
+  });
+  const result = await f.updateTaskColumnAction({ taskId, targetColumnId: colA });
+  assert.equal(result.success, false);
+  assert.deepEqual(result.error._form, [message]);
+  assert.deepEqual(f.revalidated, []);
   checks++;
 }
 
