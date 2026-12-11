@@ -93,7 +93,7 @@ function main() {
   }
   console.log(`\nStaging DB status: ${stagingStatus}`);
   console.log(
-    'Scan note: Historical Windows Codex Security crashes are NOT treated as zero vulnerabilities. Repeatable Linux SCA (`pnpm audit --prod --audit-level=high`) and real-implementation regression suites form the CI verification baseline.'
+    'Scan note: Historical Windows Codex Security crashes are NOT treated as zero vulnerabilities. Repeatable Linux SCA (`pnpm audit --prod --audit-level=critical` + full advisory summary) and real-implementation regression suites form the CI verification baseline.'
   );
 
   const summaryMarkdown = [
@@ -102,7 +102,7 @@ function main() {
     `- **Application security regression suites:** ${REQUIRED_SECURITY_SUITES.length}/${REQUIRED_SECURITY_SUITES.length} registered & fail-closed`,
     `- **Staging SQL RLS/trigger suites:** ${REQUIRED_STAGING_SQL_SUITES.length}/${REQUIRED_STAGING_SQL_SUITES.length} registered & rollback-verified`,
     `- **Staging DB verification status:** ${stagingStatus}`,
-    '- **Audit scan note:** Historical Windows Codex Security crashes are **not** interpreted as zero vulnerabilities; repeatable Linux SCA (`pnpm audit --prod --audit-level=high`) + real-implementation regressions are the CI baseline.',
+    '- **Audit scan note:** Historical Windows Codex Security crashes are **not** interpreted as zero vulnerabilities; repeatable Linux SCA (`pnpm audit --prod --audit-level=critical` + full advisory summary) and real-implementation regressions form the CI baseline.',
     '',
     '| App Suite | Issues | Coverage Area |',
     '| --- | --- | --- |',
