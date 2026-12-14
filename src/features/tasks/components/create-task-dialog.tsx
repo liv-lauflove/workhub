@@ -509,8 +509,20 @@ export function CreateTaskDialog({
                   placeholder="misal: feat/auth-login"
                   value={githubBranch}
                   onChange={(e) => setGithubBranch(e.target.value)}
+                  aria-describedby={
+                    githubBranch.trim() ? 'task-branch-hint' : undefined
+                  }
                   disabled={isPending}
                 />
+                {githubBranch.trim() && (
+                  <p
+                    id="task-branch-hint"
+                    className="text-xs text-muted-foreground"
+                  >
+                    Setelah task dibuat, isi repository di bagian Development
+                    pada detail task untuk mengaktifkan sinkronisasi commit.
+                  </p>
+                )}
               </div>
             </div>
           </div>

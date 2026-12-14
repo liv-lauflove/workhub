@@ -16,8 +16,7 @@ type GithubCommitInsert =
 
 /**
  * Handles GitHub "push" webhook events.
- * Matches the pushed branch name against tasks.github_branch AND filters by tasks.github_repo
- * (when configured) to guarantee multi-repository isolation across projects.
+ * Matches the pushed branch and the full repository identity configured on the task.
  * If matched, persists commits into github_commits table with idempotent upsert.
  *
  * @param payload - Parsed GitHub push event payload
@@ -85,8 +84,6 @@ export async function handleGitHubPushEvent(
     };
   }
 
-  // Strict multi-repo filtering:
-  // Match tasks where github_repo IS NULL (wildcard) OR matches payload.repository (name / full_name)
   const matchedTasks = (branchCandidates || []).filter((task) =>
     matchesTaskRepository(task.github_repo, payload.repository)
   );
@@ -128,12 +125,12 @@ export async function handleGitHubPushEvent(
     }
   }
 
-  // Upsert into github_commits table
-  const { error: insertError } = await supabaseAdmin
+  const { error: insertError, count } = await supabaseAdmin
     .from('github_commits')
     .upsert(commitRecords, {
       onConflict: 'task_id, commit_sha',
-      ignoreDuplicates: false,
+      ignoreDuplicates: true,
+      count: 'exact',
     });
 
   if (insertError) {
@@ -151,19 +148,21 @@ export async function handleGitHubPushEvent(
     };
   }
 
-  // Revalidate relevant pages so task detail reflects new commits immediately
-  for (const task of matchedTasks) {
-    revalidatePath(`/tasks/${task.id}`);
-    if (task.project_id) {
-      revalidatePath(`/projects/${task.project_id}`);
+  const insertedCommitsCount = count ?? 0;
+  if (insertedCommitsCount > 0) {
+    for (const task of matchedTasks) {
+      revalidatePath(`/tasks/${task.id}`);
+      if (task.project_id) {
+        revalidatePath(`/projects/${task.project_id}`);
+      }
     }
+    revalidatePath('/tasks');
   }
-  revalidatePath('/tasks');
 
   return {
     success: true,
     event: 'push',
-    message: `Berhasil mencatat ${commitRecords.length} commit untuk ${
+    message: `Berhasil mencatat ${insertedCommitsCount} commit untuk ${
       matchedTasks.length
     } task pada branch "${branchName}"${
       repositoryLabel ? ` (${repositoryLabel})` : ''
@@ -171,6 +170,6 @@ export async function handleGitHubPushEvent(
     branch: branchName,
     repository: repositoryLabel,
     matchedTasksCount: matchedTasks.length,
-    insertedCommitsCount: commitRecords.length,
+    insertedCommitsCount,
   };
 }

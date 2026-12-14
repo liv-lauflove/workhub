@@ -133,7 +133,7 @@ erDiagram
 9. **`tasks`**: Unit pekerjaan utama di papan Kanban. Mendukung:
    - **Dual-Assignee & Alur QA**: `developer_id`, `tester_id`, `purpose` (`development`, `testing`, `full_lifecycle`), `dev_status` (`todo`, `in_progress`, `dev_done`), `test_status` (`pending`, `testing`, `passed`, `failed`), dan `test_notes`.
    - **Pelacakan Komplain CS**: `origin` (`normal` | `cs_complaint`) dengan constraint wajib `origin_note` apabila berasal dari komplain CS.
-   - **Isolasi GitHub Multi-Repo**: `github_branch` dan `github_repo` (nama repo atau `owner/repo` untuk mencegah bentrok nama branch antar-repositori).
+   - Webhook mencatat commit jika nama branch dan identitas lengkap `owner/repo` cocok dengan konfigurasi task. Nilai `github_repo` kosong atau berupa nama pendek menunggu konfigurasi pemilik repo.
 10. **`task_subtasks`**: Daftar periksa (_checklist_) pengujian per task yang mencatat status selesai (`is_completed`), penguji (`tested_by`), dan waktu pengujian (`tested_at`).
 11. **`task_dependencies`**: Relasi ketergantungan antar-task (`task_id` menunggu `depends_on_task_id` selesai), dilengkapi constraint anti-self-dependency (`task_id <> depends_on_task_id`).
 12. **`task_comments`**: Diskusi berulir pada halaman detail task.

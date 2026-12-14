@@ -1,272 +1,275 @@
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
+import { createHmac } from 'node:crypto';
+import { test } from 'node:test';
 import { loadSource } from './helpers/load-source.mjs';
 
-/**
- * Real-implementation regression suite for GitHub Webhook HMAC signature verification,
- * multi-repository identity isolation, and `/api/github-webhook` handler (Issue #162 / Audit B08).
- */
-
-class MockNextResponse {
-  constructor(body, init = {}) {
-    this.body = body;
-    this.status = init.status ?? 200;
-    this.headers = new Headers(init.headers ?? {});
-  }
-  async json() {
-    return typeof this.body === 'string' ? JSON.parse(this.body) : this.body;
-  }
-  static json(body, init = {}) {
-    return new MockNextResponse(body, init);
-  }
-}
-
-function signPayload(rawBody, secret) {
-  return `sha256=${crypto.createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex')}`;
-}
-
-let passed = 0;
-async function runTest(name, fn) {
-  await fn();
-  passed += 1;
-  console.log(`✔ Test ${passed} Passed: ${name}`);
-}
-
-console.log(
-  '--- RUNNING REAL-IMPLEMENTATION GITHUB WEBHOOK SECURITY REGRESSIONS (ISSUE #162) ---'
-);
-
 const verifier = loadSource('src/features/github/lib/webhook-verifier.ts');
+const secret = 'synthetic-issue-161-key';
+const branch = 'feat/shared';
+const repository = {
+  name: 'shared',
+  full_name: 'example-team/shared',
+  html_url: 'https://github.com/example-team/shared',
+};
+const commit = {
+  id: 'a'.repeat(40),
+  message: 'Update fixture',
+  timestamp: '2026-12-14T00:00:00Z',
+  url: repository.html_url + '/commit/' + 'a'.repeat(40),
+  author: { username: 'fixture-author' },
+};
+const push = { ref: 'refs/heads/' + branch, repository, commits: [commit] };
 
-await runTest(
-  'HMAC-SHA256 verification accepts valid signatures and rejects tampered, malformed, or missing signatures',
-  async () => {
-    const secret = 'synthetic-webhook-secret-162';
-    const body = JSON.stringify({ ref: 'refs/heads/feat/issue-162' });
-    const sig = signPayload(body, secret);
+function sign(body) {
+  return (
+    'sha256=' + createHmac('sha256', secret).update(body, 'utf8').digest('hex')
+  );
+}
 
-    assert.equal(verifier.verifyGithubWebhookSignature(body, sig, secret), true);
-    assert.equal(
-      verifier.verifyGithubWebhookSignature(`${body} `, sig, secret),
-      false
-    );
-    assert.equal(
-      verifier.verifyGithubWebhookSignature(
-        body,
-        'sha256=0000000000000000000000000000000000000000000000000000000000000000',
-        secret
-      ),
-      false
-    );
-    assert.equal(
-      verifier.verifyGithubWebhookSignature(body, 'sha1=deadbeef', secret),
-      false
-    );
-    assert.equal(
-      verifier.verifyGithubWebhookSignature(body, null, secret),
-      false
-    );
-    assert.equal(
-      verifier.verifyGithubWebhookSignature(body, sig, undefined),
-      false
-    );
-  }
-);
-
-await runTest(
-  'Repository normalization and owner/repo matching isolate distinct repositories sharing the same branch',
-  async () => {
-    assert.equal(
-      verifier.extractBranchNameFromRef('refs/heads/feat/issue-162-ci'),
-      'feat/issue-162-ci'
-    );
-    assert.equal(
-      verifier.normalizeGithubRepository(
-        'https://github.com/liv-lauflove/workhub.git'
-      ),
-      'liv-lauflove/workhub'
-    );
-    assert.equal(
-      verifier.normalizeGithubRepository(
-        'git@github.com:liv-lauflove/workhub.git'
-      ),
-      'liv-lauflove/workhub'
-    );
-    assert.equal(
-      verifier.normalizeGithubRepository(
-        'https://github.com/liv-lauflove/workhub/tree/dev'
-      ),
-      'liv-lauflove/workhub'
-    );
-
-    const payloadRepo = {
-      name: 'workhub',
-      full_name: 'liv-lauflove/workhub',
-      html_url: 'https://github.com/liv-lauflove/workhub',
-    };
-
-    assert.equal(
-      verifier.matchesTaskRepository('liv-lauflove/workhub', payloadRepo),
-      true
-    );
-    assert.equal(
-      verifier.matchesTaskRepository('LIV-LAUFLOVE/WORKHUB', payloadRepo),
-      true
-    );
-    assert.equal(
-      verifier.matchesTaskRepository('other-org/workhub', payloadRepo),
-      false,
-      'Same repo name under a different owner must NOT match an explicit owner/repo binding'
-    );
-    assert.equal(
-      verifier.matchesTaskRepository('liv-lauflove/other-repo', payloadRepo),
-      false
-    );
-    assert.equal(
-      verifier.matchesTaskRepository('liv-lauflove/workhub', null),
-      false
-    );
-  }
-);
-
-await runTest(
-  'Real POST /api/github-webhook enforces secret/signature and isolates commits to matching owner/repo tasks',
-  async () => {
-    const prevSecret = process.env.GITHUB_WEBHOOK_SECRET;
-    const upserts = [];
-    const revalidated = [];
-
-    const candidateTasks = [
-      {
-        id: 'task-workhub-match',
-        title: 'Workhub Task',
-        project_id: 'proj-1',
-        github_branch: 'feat/shared-branch',
-        github_repo: 'liv-lauflove/workhub',
-      },
-      {
-        id: 'task-other-org-isolated',
-        title: 'Foreign Org Task',
-        project_id: 'proj-2',
-        github_branch: 'feat/shared-branch',
-        github_repo: 'foreign-org/workhub',
-      },
-    ];
-
-    const cache = new Map();
-    const deps = {
-      'next/server': { NextResponse: MockNextResponse },
-      'next/cache': { revalidatePath: (p) => revalidated.push(p) },
-      '@/lib/supabase/admin': {
-        createAdminClient: () => ({
-          from(table) {
-            if (table === 'tasks') {
-              return {
-                select() {
+function routeFixture(t) {
+  const previous = process.env.GITHUB_WEBHOOK_SECRET;
+  process.env.GITHUB_WEBHOOK_SECRET = secret;
+  t.after(() => {
+    if (previous === undefined) delete process.env.GITHUB_WEBHOOK_SECRET;
+    else process.env.GITHUB_WEBHOOK_SECRET = previous;
+  });
+  const candidates = [
+    ['linked', 'git@github.com:Example-Team/Shared.git', branch],
+    ['other-owner', 'another-team/shared', branch],
+    ['empty', null, branch],
+    ['legacy', 'shared', branch],
+    ['other-branch', 'example-team/shared', 'other-branch'],
+  ].map(([id, github_repo, github_branch]) => ({
+    id,
+    github_repo,
+    github_branch,
+    project_id: 'project-' + id,
+  }));
+  const commits = new Map();
+  const paths = [];
+  let taskReads = 0;
+  const { POST } = loadSource('src/app/api/github-webhook/route.ts', {
+    'next/server': { NextResponse: Response },
+    'next/cache': { revalidatePath: (path) => paths.push(path) },
+    '@/lib/supabase/admin': {
+      createAdminClient: () => ({
+        from(table) {
+          if (table === 'tasks') {
+            return {
+              select: () => ({
+                eq: async (field, value) => {
+                  assert.equal(field, 'github_branch');
+                  taskReads++;
                   return {
-                    eq: async (_col, branch) => ({
-                      data: candidateTasks.filter(
-                        (t) => t.github_branch === branch
-                      ),
-                      error: null,
-                    }),
+                    data: candidates.filter((row) => row[field] === value),
+                    error: null,
                   };
                 },
-              };
-            }
-            if (table === 'github_commits') {
-              return {
-                upsert: async (records, options) => {
-                  upserts.push({ records, options });
-                  return { error: null };
-                },
-              };
-            }
-            throw new Error(`Unexpected table: ${table}`);
-          },
-        }),
-      },
-    };
-
-    const route = loadSource('src/app/api/github-webhook/route.ts', deps, cache);
-
-    try {
-      // Missing secret fails closed with 500
-      delete process.env.GITHUB_WEBHOOK_SECRET;
-      const noSecretRes = await route.POST(
-        new Request('http://localhost/api/github-webhook', {
-          method: 'POST',
-          body: '{}',
-        })
-      );
-      assert.equal(noSecretRes.status, 500);
-
-      // Invalid signature rejected with 401 before touching DB
-      const secret = 'synthetic-webhook-secret-162';
-      process.env.GITHUB_WEBHOOK_SECRET = secret;
-      const pushBody = JSON.stringify({
-        ref: 'refs/heads/feat/shared-branch',
-        repository: {
-          name: 'workhub',
-          full_name: 'liv-lauflove/workhub',
-          html_url: 'https://github.com/liv-lauflove/workhub',
+              }),
+            };
+          }
+          assert.equal(table, 'github_commits');
+          return {
+            upsert: async (rows, options) => {
+              assert.equal(
+                options.onConflict.replaceAll(' ', ''),
+                'task_id,commit_sha'
+              );
+              assert.equal(options.ignoreDuplicates, true);
+              assert.equal(options.count, 'exact');
+              const previousSize = commits.size;
+              for (const row of rows) {
+                const key = row.task_id + ':' + row.commit_sha;
+                if (commits.has(key)) continue;
+                commits.set(key, row);
+              }
+              return { count: commits.size - previousSize, error: null };
+            },
+          };
         },
-        commits: [
-          {
-            id: '1621621621621621621621621621621621621621',
-            message: 'fix(security): verify webhook isolation',
-            timestamp: '2026-12-11T00:00:00Z',
-            url: 'https://github.com/liv-lauflove/workhub/commit/1621621',
-            author: { username: 'synthetic-dev' },
-          },
-        ],
-      });
-
-      const badSigRes = await route.POST(
-        new Request('http://localhost/api/github-webhook', {
-          method: 'POST',
-          headers: {
-            'x-github-event': 'push',
-            'x-hub-signature-256': 'sha256=deadbeef',
-          },
-          body: pushBody,
-        })
-      );
-      assert.equal(badSigRes.status, 401);
-      assert.equal(upserts.length, 0);
-
-      // Valid signature records commit ONLY on the matching `liv-lauflove/workhub` task
-      const validRes = await route.POST(
-        new Request('http://localhost/api/github-webhook', {
-          method: 'POST',
-          headers: {
-            'x-github-event': 'push',
-            'x-hub-signature-256': signPayload(pushBody, secret),
-          },
-          body: pushBody,
-        })
-      );
-      assert.equal(validRes.status, 200);
-      const validJson = await validRes.json();
-      assert.equal(validJson.success, true);
-      assert.equal(validJson.matchedTasksCount, 1);
-      assert.equal(validJson.insertedCommitsCount, 1);
-      assert.equal(upserts.length, 1);
-      assert.equal(upserts[0].records.length, 1);
-      assert.equal(upserts[0].records[0].task_id, 'task-workhub-match');
-      assert.equal(upserts[0].options.onConflict, 'task_id, commit_sha');
-      assert.ok(revalidated.includes('/tasks/task-workhub-match'));
-      assert.ok(!revalidated.includes('/tasks/task-other-org-isolated'));
-    } finally {
-      if (prevSecret === undefined) {
-        delete process.env.GITHUB_WEBHOOK_SECRET;
-      } else {
-        process.env.GITHUB_WEBHOOK_SECRET = prevSecret;
-      }
-    }
+      }),
+    },
+  });
+  async function post(
+    body,
+    {
+      signature = sign(body),
+      event = 'push',
+      delivery = 'fixture-delivery',
+    } = {}
+  ) {
+    const headers = { 'x-github-event': event, 'x-github-delivery': delivery };
+    if (signature !== null) headers['x-hub-signature-256'] = signature;
+    return POST(
+      new Request('http://localhost/api/github-webhook', {
+        method: 'POST',
+        headers,
+        body,
+      })
+    );
   }
-);
+  return { commits, paths, post, taskReads: () => taskReads };
+}
 
-console.log(
-  `\n--- ALL ${passed} GITHUB WEBHOOK SECURITY REGRESSION TESTS PASSED! ---`
-);
+test('repository normalization retains complete owner/repo identities', () => {
+  for (const input of [
+    ' Example-Team/Shared/ ',
+    'https://github.com/Example-Team/Shared.git',
+    'https://github.com/Example-Team/Shared/tree/dev',
+    'git@github.com:Example-Team/Shared.git',
+    'ssh://git@github.com/Example-Team/Shared.git',
+  ]) {
+    assert.equal(
+      verifier.normalizeGithubRepository(input),
+      repository.full_name,
+      input
+    );
+    assert.equal(
+      verifier.matchesTaskRepository(input, repository),
+      true,
+      input
+    );
+  }
+  for (const input of [
+    null,
+    '',
+    '   ',
+    'shared',
+    'https://gitlab.com/example-team/shared',
+  ]) {
+    assert.equal(verifier.normalizeGithubRepository(input), '', String(input));
+    assert.equal(verifier.matchesTaskRepository(input, repository), false);
+  }
+  assert.equal(
+    verifier.matchesTaskRepository('another-team/shared', repository),
+    false
+  );
+  assert.equal(
+    verifier.matchesTaskRepository('example-team/frontend', repository),
+    false
+  );
+  assert.equal(
+    verifier.matchesTaskRepository(repository.full_name, { name: 'shared' }),
+    false
+  );
+  assert.equal(
+    verifier.matchesTaskRepository(repository.full_name, null),
+    false
+  );
+  assert.equal(
+    verifier.matchesTaskRepository(repository.full_name, {
+      html_url: repository.html_url,
+    }),
+    true
+  );
+  assert.equal(
+    verifier.matchesTaskRepository(repository.full_name, {
+      full_name: repository.full_name,
+      html_url: 'https://github.com/another-team/shared',
+    }),
+    false
+  );
+});
+
+test('existing branch and commit URL helpers retain their output', () => {
+  for (const ref of [push.ref, branch])
+    assert.equal(verifier.extractBranchNameFromRef(ref), branch);
+  assert.equal(verifier.extractBranchNameFromRef(''), '');
+  assert.equal(
+    verifier.extractRepositoryFromCommitUrl(commit.url),
+    repository.full_name
+  );
+});
+
+test('the webhook verifies the HMAC of the exact request body before reading tasks', async (t) => {
+  const fixture = routeFixture(t);
+  const body = JSON.stringify(push);
+  delete process.env.GITHUB_WEBHOOK_SECRET;
+  assert.equal((await fixture.post(body)).status, 500);
+  process.env.GITHUB_WEBHOOK_SECRET = secret;
+  for (const signature of [
+    null,
+    'sha1=abcd',
+    'sha256=' + '0'.repeat(64),
+    sign(body + ' '),
+  ]) {
+    assert.equal((await fixture.post(body, { signature })).status, 401);
+  }
+  assert.equal(fixture.taskReads(), 0);
+  assert.equal(fixture.commits.size, 0);
+});
+
+test('signed pushes reach only the bound repository and commit history is idempotent', async (t) => {
+  const fixture = routeFixture(t);
+  for (const [index, delivery] of [
+    'first-delivery',
+    'first-delivery',
+    'second-delivery',
+  ].entries()) {
+    const payload =
+      index === 2
+        ? { ...push, commits: [{ ...commit, message: 'Repeated SHA' }] }
+        : push;
+    fixture.paths.length = 0;
+    const res = await fixture.post(JSON.stringify(payload), { delivery });
+    assert.equal(res.status, 200);
+    const result = await res.json();
+    assert.equal(result.matchedTasksCount, 1);
+    assert.equal(result.insertedCommitsCount, index === 0 ? 1 : 0);
+    assert.deepEqual(
+      [...fixture.commits.values()],
+      [
+        {
+          task_id: 'linked',
+          commit_sha: commit.id,
+          commit_message: commit.message,
+          author_username: commit.author.username,
+          committed_at: commit.timestamp,
+          url: commit.url,
+        },
+      ]
+    );
+    assert.deepEqual(
+      new Set(fixture.paths),
+      new Set(
+        index === 0
+          ? ['/tasks/linked', '/projects/project-linked', '/tasks']
+          : []
+      )
+    );
+  }
+  const next = { ...commit, id: 'b'.repeat(40), message: 'Another commit' };
+  const batch = await fixture.post(
+    JSON.stringify({ ...push, commits: [commit, next] })
+  );
+  assert.equal(batch.status, 200);
+  assert.equal((await batch.json()).insertedCommitsCount, 1);
+  assert.equal(fixture.commits.size, 2);
+  assert.equal(
+    fixture.commits.get('linked:' + next.id).commit_message,
+    next.message
+  );
+});
+
+test('a signed push without a full repository identity leaves history untouched', async (t) => {
+  const fixture = routeFixture(t);
+  const body = JSON.stringify({
+    ...push,
+    repository: { name: repository.name },
+  });
+  const res = await fixture.post(body);
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).matchedTasksCount ?? 0, 0);
+  assert.equal(fixture.commits.size, 0);
+  assert.deepEqual(fixture.paths, []);
+});
+
+test('ping and unsupported events leave commit history untouched', async (t) => {
+  const fixture = routeFixture(t);
+  for (const event of ['ping', 'create']) {
+    const res = await fixture.post(JSON.stringify({ zen: 'test' }), { event });
+    assert.equal(res.status, 200);
+  }
+  assert.equal(fixture.taskReads(), 0);
+  assert.equal(fixture.commits.size, 0);
+});

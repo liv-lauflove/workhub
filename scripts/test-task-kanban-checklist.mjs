@@ -35,6 +35,7 @@ function loadSource(relative, dependencies = {}) {
 
 const { MANAGEMENT_TEAM_ID } = loadSource('src/features/team/constants.ts');
 const taskSchemaModule = loadSource('src/features/tasks/schemas/task.schema.ts');
+const repositoryIdentity = loadSource('src/features/github/lib/repository-identity.ts');
 
 const teamA = 'b1460000-0000-4000-8000-000000000001';
 const teamB = 'b1460000-0000-4000-8000-000000000002';
@@ -230,9 +231,7 @@ function createTaskFixture({
     '@/features/ai/queries/ai-analytics.queries': {
       recordAiSuggestionOverride: async () => {},
     },
-    '@/features/github/lib/webhook-verifier': {
-      normalizeGithubRepository: (v) => v,
-    },
+    '@/features/github/lib/repository-identity': repositoryIdentity,
     '@/features/team/queries/team.queries': teamQueries,
   });
 
@@ -496,6 +495,32 @@ for (const message of [
   assert.equal(result.success, false);
   assert.deepEqual(result.error._form, [message]);
   assert.deepEqual(f.revalidated, []);
+  checks++;
+}
+
+// Saving the task must distinguish an ambiguous repo, an explicit unlink, and a branch-only edit.
+for (const [input, expected] of [
+  ['workhub', false],
+  ['https://github.com/Team/Workhub.git', 'team/workhub'],
+  [null, null],
+  [undefined, undefined],
+]) {
+  const f = createTaskFixture();
+  const result = await f.actions.updateTaskBranchAction({
+    taskId,
+    githubBranch: 'feature/work',
+    githubRepo: input,
+  });
+  if (expected === false) {
+    assert.equal(result.success, false);
+    assert.deepEqual(f.writes, []);
+  } else {
+    assert.equal(result.success, true);
+    assert.equal(f.writes.length, 1);
+    assert.equal(f.writes[0].payload.github_branch, 'feature/work');
+    assert.equal(Object.hasOwn(f.writes[0].payload, 'github_repo'), expected !== undefined);
+    assert.equal(f.writes[0].payload.github_repo, expected);
+  }
   checks++;
 }
 
