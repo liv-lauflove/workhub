@@ -322,7 +322,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Start([Developer Mengerjakan Task Engineering]) --> LinkBranch[Developer/Leader Input Nama Branch & Opsional Repository owner/repo]
+    Start([Developer Mengerjakan Task Engineering]) --> LinkBranch[Developer atau Leader mengisi nama branch dan owner/repo untuk sinkronisasi commit]
     LinkBranch --> PushCode[Developer Push Commit ke Repository GitHub]
     PushCode --> WebhookTrigger[GitHub Mengirim Event Push ke /api/github-webhook]
     WebhookTrigger --> VerifySig{Verifikasi HMAC X-Hub-Signature-256 Valid?}

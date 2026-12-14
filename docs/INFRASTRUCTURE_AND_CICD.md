@@ -67,7 +67,7 @@ Untuk menghubungkan satu atau beberapa repositori GitHub ke Workhub:
 3. Pilih **Content type**: `application/json`.
 4. Isi **Secret** sesuai nilai `GITHUB_WEBHOOK_SECRET` di `.env.local`.
 5. Pilih peristiwa **Just the `push` event** dan aktifkan webhook.
-6. Di antarmuka Workhub (seksi **Development** pada detail Task), isi nama repository target (misal `liv-lauflove/workhub`) dan nama branch pengerjaan.
+6. Di bagian **Development** pada detail task, isi nama branch dan repositori lengkap, misalnya `liv-lauflove/workhub`, URL GitHub, atau alamat SSH GitHub. Untuk task lama dengan repo kosong atau nama pendek, isi pemilik dan nama repo agar push berikutnya tercatat. Riwayat commit yang sudah tersimpan tetap dapat dibaca.
 
 ---
 
