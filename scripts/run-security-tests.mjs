@@ -97,7 +97,7 @@ export const REQUIRED_SECURITY_SUITES = [
   {
     id: 'github-webhook-security',
     file: 'scripts/test-github-webhook-security.mjs',
-    issues: ['#41', '#133', '#162'],
+    issues: ['#41', '#133', '#161', '#162'],
     area: 'GitHub webhook HMAC & repository identity',
   },
   {

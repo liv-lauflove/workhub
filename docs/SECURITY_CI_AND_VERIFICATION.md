@@ -26,24 +26,24 @@ Dokumen ini menjelaskan desain runner pengujian _fail-closed_, cakupan regresi o
 
 Dijalankan serentak via `pnpm run test`:
 
-| #   | Suite ID                       | Berkas                                            | Issue Terkait    | Cakupan Otorisasi & Keamanan                                       |
-| --- | :----------------------------- | :------------------------------------------------ | :--------------- | :----------------------------------------------------------------- |
-| 1   | `profile-permissions`          | `scripts/test-profile-permissions.mjs`            | #145             | Mutasi role, tim, dan otorisasi profil pengguna                    |
-| 2   | `task-kanban-checklist`        | `scripts/test-task-kanban-checklist.mjs`          | #146, #160       | Mutasi task, pindah kolom Kanban lintas proyek, dan checklist      |
-| 3   | `workflow-actors`              | `scripts/test-workflow-actor-validation.mjs`      | #151             | Validasi aktor QA reviewer & developer pada transisi status        |
-| 4   | `task-attachments`             | `scripts/test-task-attachments-authorization.mjs` | #147             | Otorisasi unggah/baca/hapus objek lampiran task                    |
-| 5   | `atomic-invitation-claim`      | `scripts/test-atomic-invitation-claim.mjs`        | #148             | Klaim undangan atomik dengan verifikasi email                      |
-| 6   | `ai-cache-isolation`           | `scripts/test-ai-cache-isolation.mjs`             | #149, #153, #171 | Isolasi cache AI privat, SOP tim, dan kuota per akun               |
-| 7   | `ai-scope`                     | `scripts/test-ai-scope-and-workload.mjs`          | #157             | Pembatasan cakupan tim AI & minimisasi data workload               |
-| 8   | `audit-log`                    | `scripts/test-audit-log-and-redaction.mjs`        | #158             | Audit log server terpercaya & redaksi PII/secret di log            |
-| 9   | `auth-rate-limit`              | `scripts/test-auth-rate-limit.mjs`                | #153             | Validasi proxy IP terpercaya & pembatasan laju auth/middleware     |
-| 10  | `github-oauth`                 | `scripts/test-github-oauth.mjs`                   | #152, #155       | Perlindungan token Vault OAuth & validasi origin redirect          |
-| 11  | `dashboard-export-permissions` | `scripts/test-dashboard-export-permissions.mjs`   | #159             | Otorisasi ekspor dashboard khusus leader                           |
-| 12  | `dashboard-csv`                | `scripts/test-dashboard-csv.mjs`                  | #154             | Netralisasi injeksi formula CSV                                    |
-| 13  | `dashboard-workbook`           | `scripts/test-dashboard-workbook.mjs`             | #154             | Pembuatan workbook Excel terformat                                 |
-| 14  | `archive-authorization`        | `scripts/test-archive-authorization.mjs`          | #140, #162       | Otorisasi arsip/pulihkan milestone & proyek (implementasi nyata)   |
-| 15  | `github-webhook-security`      | `scripts/test-github-webhook-security.mjs`        | #41, #133, #162  | Verifikasi HMAC-SHA256 & pencocokan identitas repositori webhook   |
-| 16  | `dependency-security`          | `scripts/test-dependency-security.mjs`            | #150             | Versi patch Next.js/Zod, higienitas dependencies, & keterjangkauan |
+| #   | Suite ID                       | Berkas                                            | Issue Terkait         | Cakupan Otorisasi & Keamanan                                       |
+| --- | :----------------------------- | :------------------------------------------------ | :-------------------- | :----------------------------------------------------------------- |
+| 1   | `profile-permissions`          | `scripts/test-profile-permissions.mjs`            | #145                  | Mutasi role, tim, dan otorisasi profil pengguna                    |
+| 2   | `task-kanban-checklist`        | `scripts/test-task-kanban-checklist.mjs`          | #146, #160            | Mutasi task, pindah kolom Kanban lintas proyek, dan checklist      |
+| 3   | `workflow-actors`              | `scripts/test-workflow-actor-validation.mjs`      | #151                  | Validasi aktor QA reviewer & developer pada transisi status        |
+| 4   | `task-attachments`             | `scripts/test-task-attachments-authorization.mjs` | #147                  | Otorisasi unggah/baca/hapus objek lampiran task                    |
+| 5   | `atomic-invitation-claim`      | `scripts/test-atomic-invitation-claim.mjs`        | #148                  | Klaim undangan atomik dengan verifikasi email                      |
+| 6   | `ai-cache-isolation`           | `scripts/test-ai-cache-isolation.mjs`             | #149, #153, #171      | Isolasi cache AI privat, SOP tim, dan kuota per akun               |
+| 7   | `ai-scope`                     | `scripts/test-ai-scope-and-workload.mjs`          | #157                  | Pembatasan cakupan tim AI & minimisasi data workload               |
+| 8   | `audit-log`                    | `scripts/test-audit-log-and-redaction.mjs`        | #158                  | Audit log server terpercaya & redaksi PII/secret di log            |
+| 9   | `auth-rate-limit`              | `scripts/test-auth-rate-limit.mjs`                | #153                  | Validasi proxy IP terpercaya & pembatasan laju auth/middleware     |
+| 10  | `github-oauth`                 | `scripts/test-github-oauth.mjs`                   | #152, #155            | Perlindungan token Vault OAuth & validasi origin redirect          |
+| 11  | `dashboard-export-permissions` | `scripts/test-dashboard-export-permissions.mjs`   | #159                  | Otorisasi ekspor dashboard khusus leader                           |
+| 12  | `dashboard-csv`                | `scripts/test-dashboard-csv.mjs`                  | #154                  | Netralisasi injeksi formula CSV                                    |
+| 13  | `dashboard-workbook`           | `scripts/test-dashboard-workbook.mjs`             | #154                  | Pembuatan workbook Excel terformat                                 |
+| 14  | `archive-authorization`        | `scripts/test-archive-authorization.mjs`          | #140, #162            | Otorisasi arsip/pulihkan milestone & proyek (implementasi nyata)   |
+| 15  | `github-webhook-security`      | `scripts/test-github-webhook-security.mjs`        | #41, #133, #161, #162 | HMAC-SHA256, identitas lengkap repositori, dan deduplikasi commit  |
+| 16  | `dependency-security`          | `scripts/test-dependency-security.mjs`            | #150                  | Versi patch Next.js/Zod, higienitas dependencies, & keterjangkauan |
 
 ---
 
