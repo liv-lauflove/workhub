@@ -19,7 +19,7 @@ import {
   parseDurationToHours,
 } from '@/features/ai/lib/task-prioritizing';
 import { recordAiSuggestionOverride } from '@/features/ai/queries/ai-analytics.queries';
-import { normalizeGithubRepository } from '@/features/github/lib/webhook-verifier';
+import { normalizeGithubRepository } from '@/features/github/lib/repository-identity';
 import { isManagementTeam } from '@/features/team/queries/team.queries';
 
 async function verifyProjectLeaderForTask(
@@ -651,6 +651,17 @@ export async function updateTaskBranchAction({
       githubRepo !== undefined
         ? normalizeGithubRepository(githubRepo) || null
         : undefined;
+    if (
+      githubRepo != null &&
+      (typeof githubRepo !== 'string' || (githubRepo.trim() && !sanitizedRepo))
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: ['Masukkan repository GitHub dalam format owner/repo.'],
+        },
+      };
+    }
     const updatePayload: {
       github_branch: string | null;
       github_repo?: string | null;

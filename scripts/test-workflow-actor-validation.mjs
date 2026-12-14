@@ -34,6 +34,7 @@ function loadSource(relative, dependencies = {}) {
 }
 
 const { MANAGEMENT_TEAM_ID } = loadSource('src/features/team/constants.ts');
+const repositoryIdentity = loadSource('src/features/github/lib/repository-identity.ts');
 const taskSchemaModule = loadSource('src/features/tasks/schemas/task.schema.ts');
 
 const teamA = 'b1510000-0000-4000-8000-000000000001';
@@ -235,9 +236,7 @@ function createWorkflowFixture({
     '@/features/ai/queries/ai-analytics.queries': {
       recordAiSuggestionOverride: async () => {},
     },
-    '@/features/github/lib/webhook-verifier': {
-      normalizeGithubRepository: (v) => v,
-    },
+    '@/features/github/lib/repository-identity': repositoryIdentity,
     '@/features/team/queries/team.queries': teamQueries,
   });
 
