@@ -16,7 +16,7 @@ import { refreshTaskCommitsAction } from '@/features/github/actions/github.actio
 import {
   extractRepositoryFromCommitUrl,
   normalizeGithubRepository,
-} from '@/features/github/lib/webhook-verifier';
+} from '@/features/github/lib/repository-identity';
 import type { TaskGithubCommit } from '@/features/github/types/github.types';
 import type { TaskDetail } from '../types/task.types';
 
@@ -60,13 +60,6 @@ function formatFullDate(dateStr?: string | null): string {
   } catch {
     return dateStr;
   }
-}
-
-/** True when a commit repo ("owner/name") refers to the same repo as the header label. */
-function isSameRepo(commitRepo: string, headerRepo: string): boolean {
-  const a = commitRepo.toLowerCase();
-  const b = normalizeGithubRepository(headerRepo).toLowerCase();
-  return a === b || a.endsWith(`/${b}`);
 }
 
 function Separator() {
@@ -149,23 +142,7 @@ export function TaskCommitsSection({
   };
 
   const branchName = task.github_branch?.trim() || null;
-  const configuredRepo = task.github_repo?.trim() || null;
-
-  const distinctCommitRepos = Array.from(
-    new Set(
-      commits
-        .map((c) => extractRepositoryFromCommitUrl(c.url)?.toLowerCase())
-        .filter((r): r is string => Boolean(r))
-    )
-  );
-  // Header shows one repo only when it is unambiguous; otherwise each row names its own repo.
-  const headerRepo =
-    configuredRepo ||
-    (distinctCommitRepos.length === 1
-      ? extractRepositoryFromCommitUrl(
-          commits.find((c) => extractRepositoryFromCommitUrl(c.url))?.url
-        )
-      : null);
+  const configuredRepo = normalizeGithubRepository(task.github_repo);
 
   const pushCommand = branchName ? `git push origin ${branchName}` : '';
 
@@ -186,19 +163,19 @@ export function TaskCommitsSection({
             </span>
           </h3>
 
-          {(headerRepo || branchName) && (
+          {(configuredRepo || branchName) && (
             <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-              {headerRepo && (
+              {configuredRepo && (
                 <span className="relative inline-flex min-w-0 items-center gap-1">
                   <FolderGit2
                     className="size-3.5 shrink-0"
                     aria-hidden="true"
                   />
                   <span className="sr-only">Repository:</span>
-                  <span className="truncate font-mono">{headerRepo}</span>
+                  <span className="truncate font-mono">{configuredRepo}</span>
                 </span>
               )}
-              {headerRepo && branchName && <Separator />}
+              {configuredRepo && branchName && <Separator />}
               {branchName && (
                 <span className="relative inline-flex min-w-0 items-center gap-1">
                   <GitBranch
@@ -247,9 +224,7 @@ export function TaskCommitsSection({
             const shortSha = commit.commit_sha.slice(0, 7);
             const isCopied = copiedSha === commit.commit_sha;
             const commitRepo = extractRepositoryFromCommitUrl(commit.url);
-            const showRowRepo =
-              commitRepo &&
-              (!headerRepo || !isSameRepo(commitRepo, headerRepo));
+            const showRowRepo = commitRepo && commitRepo !== configuredRepo;
             const bodyId = `commit-body-${commit.id}`;
 
             return (
@@ -362,7 +337,7 @@ export function TaskCommitsSection({
             );
           })}
         </ul>
-      ) : branchName ? (
+      ) : branchName && configuredRepo ? (
         <div className="space-y-3 px-5 py-6">
           <div className="space-y-1">
             <p className="text-sm font-medium text-foreground">
@@ -372,16 +347,11 @@ export function TaskCommitsSection({
               Commit akan muncul di sini setelah di-push ke branch{' '}
               <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">
                 {branchName}
+              </code>{' '}
+              di{' '}
+              <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">
+                {configuredRepo}
               </code>
-              {configuredRepo && (
-                <>
-                  {' '}
-                  di{' '}
-                  <code className="rounded bg-muted px-1 py-0.5 font-mono text-foreground">
-                    {configuredRepo}
-                  </code>
-                </>
-              )}
               .
             </p>
           </div>
@@ -410,7 +380,7 @@ export function TaskCommitsSection({
       ) : (
         <div className="space-y-1 px-5 py-6">
           <p className="text-sm font-medium text-foreground">
-            Belum ada branch tertaut
+            Sinkronisasi commit belum aktif
           </p>
           <p className="text-xs leading-relaxed text-muted-foreground">
             Tautkan repository dan branch di panel Development agar commit dari
