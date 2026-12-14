@@ -8,6 +8,9 @@ import {
   ATTACHMENTS_BUCKET,
   generateAttachmentStoragePath,
   validateTaskAttachmentFile,
+  isAllowedTaskAttachmentFileSize,
+  isAllowedAttachmentMimeType,
+  MAX_TASK_ATTACHMENT_SIZE_LABEL,
 } from '@/lib/storage';
 import type { ActionState } from '@/types/global';
 import type { TaskAttachmentItem } from '../types/task.types';
@@ -16,7 +19,169 @@ import {
   parseDurationToHours,
 } from '@/features/ai/lib/task-prioritizing';
 import { recordAiSuggestionOverride } from '@/features/ai/queries/ai-analytics.queries';
-import { normalizeGithubRepository } from '@/features/github/lib/webhook-verifier';
+import { normalizeGithubRepository } from '@/features/github/lib/repository-identity';
+import { isManagementTeam } from '@/features/team/queries/team.queries';
+
+async function verifyProjectLeaderForTask(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  taskId: string
+): Promise<
+  | {
+      authorized: true;
+      projectId: string;
+      projectTeamId: string;
+      taskRow: {
+        id: string;
+        project_id: string;
+        assignee_id: string | null;
+        developer_id: string | null;
+        tester_id: string | null;
+      };
+    }
+  | { authorized: false; message: string }
+> {
+  const [{ data: taskRow }, { data: userProfile }] = await Promise.all([
+    supabase
+      .from('tasks')
+      .select(
+        'id, project_id, assignee_id, developer_id, tester_id, project:projects!tasks_project_id_fkey(team_id)'
+      )
+      .eq('id', taskId)
+      .maybeSingle(),
+    supabase
+      .from('profiles')
+      .select('role, team_id')
+      .eq('id', userId)
+      .maybeSingle(),
+  ]);
+
+  const projectTeamId = (
+    taskRow?.project as unknown as { team_id?: string | null } | null
+  )?.team_id;
+
+  if (!taskRow?.project_id || !projectTeamId) {
+    return {
+      authorized: false,
+      message: 'Task atau project terkait tidak ditemukan.',
+    };
+  }
+
+  if (userProfile?.role !== 'leader') {
+    return {
+      authorized: false,
+      message:
+        'Hanya Leader tim proyek terkait atau Leader Tim Management yang dapat mengubah penugasan task.',
+    };
+  }
+
+  const isManagement = await isManagementTeam(userProfile.team_id);
+  if (!isManagement && userProfile.team_id !== projectTeamId) {
+    return {
+      authorized: false,
+      message:
+        'Anda tidak memiliki izin untuk mengubah penugasan task pada project milik tim lain.',
+    };
+  }
+
+  return {
+    authorized: true,
+    projectId: taskRow.project_id,
+    projectTeamId,
+    taskRow: {
+      id: taskRow.id,
+      project_id: taskRow.project_id,
+      assignee_id: taskRow.assignee_id ?? null,
+      developer_id: taskRow.developer_id ?? null,
+      tester_id: taskRow.tester_id ?? null,
+    },
+  };
+}
+
+interface WorkflowTaskData {
+  id: string;
+  project_id: string;
+  assignee_id: string | null;
+  developer_id: string | null;
+  tester_id: string | null;
+  dev_status: 'todo' | 'in_progress' | 'dev_done';
+  test_status: 'pending' | 'testing' | 'passed' | 'failed';
+  column_id?: string;
+  projectTeamId?: string;
+}
+
+async function verifyTaskActorForWorkflow(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  taskId: string
+): Promise<
+  | {
+      authorized: true;
+      task: WorkflowTaskData;
+      isDeveloper: boolean;
+      isTester: boolean;
+      isProjectLeader: boolean;
+      isManagement: boolean;
+    }
+  | { authorized: false; message: string }
+> {
+  const [{ data: taskRow, error: taskError }, { data: userProfile }] =
+    await Promise.all([
+      supabase
+        .from('tasks')
+        .select(
+          'id, project_id, assignee_id, developer_id, tester_id, dev_status, test_status, column_id, project:projects!tasks_project_id_fkey(team_id)'
+        )
+        .eq('id', taskId)
+        .maybeSingle(),
+      supabase
+        .from('profiles')
+        .select('id, role, team_id')
+        .eq('id', userId)
+        .maybeSingle(),
+    ]);
+
+  if (taskError || !taskRow || !taskRow.project_id) {
+    return {
+      authorized: false,
+      message: 'Task tidak ditemukan atau Anda tidak memiliki akses.',
+    };
+  }
+
+  const projectTeamId = (
+    taskRow.project as unknown as { team_id?: string | null } | null
+  )?.team_id;
+
+  const isManagement = await isManagementTeam(userProfile?.team_id);
+  const isProjectLeader = Boolean(
+    userProfile?.role === 'leader' &&
+    (isManagement || (projectTeamId && userProfile?.team_id === projectTeamId))
+  );
+
+  const isDeveloper = Boolean(
+    userId === taskRow.developer_id || userId === taskRow.assignee_id
+  );
+  const isTester = Boolean(taskRow.tester_id && userId === taskRow.tester_id);
+
+  return {
+    authorized: true,
+    task: {
+      id: taskRow.id,
+      project_id: taskRow.project_id,
+      assignee_id: taskRow.assignee_id ?? null,
+      developer_id: taskRow.developer_id ?? null,
+      tester_id: taskRow.tester_id ?? null,
+      dev_status: taskRow.dev_status ?? 'todo',
+      test_status: taskRow.test_status ?? 'pending',
+      column_id: taskRow.column_id,
+      projectTeamId: projectTeamId ?? undefined,
+    },
+    isDeveloper,
+    isTester,
+    isProjectLeader,
+    isManagement,
+  };
+}
 
 /**
  * Server action to create a new Task on a Kanban Board.
@@ -104,46 +269,57 @@ export async function createTaskAction(
       };
     }
 
-    // Verify team permission: user must belong to project's team or have management role
-    if (parsed.data.projectId) {
-      const [{ data: projectData }, { data: userProfile }] = await Promise.all([
+    // Verify team ownership: user must belong to project's team or have management role
+    const [{ data: projectData }, { data: userProfile }, { data: columnData }] =
+      await Promise.all([
         supabase
           .from('projects')
-          .select('team_id')
+          .select('id, team_id')
           .eq('id', parsed.data.projectId)
-          .single(),
+          .maybeSingle(),
         supabase
           .from('profiles')
           .select('role, team_id')
           .eq('id', user.id)
-          .single(),
+          .maybeSingle(),
+        supabase
+          .from('board_columns')
+          .select('id, project_id')
+          .eq('id', parsed.data.columnId)
+          .maybeSingle(),
       ]);
 
-      let isManagement = false;
-      if (userProfile?.team_id) {
-        const { data: userTeam } = await supabase
-          .from('teams')
-          .select('name')
-          .eq('id', userProfile.team_id)
-          .single();
-        if (userTeam?.name === 'Management') {
-          isManagement = true;
-        }
-      }
+    if (!projectData?.team_id) {
+      return {
+        success: false,
+        error: {
+          _form: ['Project tidak ditemukan atau tidak valid.'],
+        },
+      };
+    }
 
-      const isProjectTeamMember =
-        !projectData?.team_id || userProfile?.team_id === projectData?.team_id;
+    const isManagement = await isManagementTeam(userProfile?.team_id);
+    const isProjectTeamMember =
+      isManagement || userProfile?.team_id === projectData.team_id;
 
-      if (!isManagement && !isProjectTeamMember) {
-        return {
-          success: false,
-          error: {
-            _form: [
-              'Anda tidak memiliki izin untuk menambahkan task pada project milik tim lain.',
-            ],
-          },
-        };
-      }
+    if (!isProjectTeamMember) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Anda tidak memiliki izin untuk menambahkan task pada project milik tim lain.',
+          ],
+        },
+      };
+    }
+
+    if (!columnData || columnData.project_id !== parsed.data.projectId) {
+      return {
+        success: false,
+        error: {
+          _form: ['Kolom Kanban tidak sesuai dengan project task.'],
+        },
+      };
     }
 
     const { data: task, error: insertError } = await supabase
@@ -271,6 +447,18 @@ export async function updateTaskAssigneeAction({
       return {
         success: false,
         error: { _form: ['Sesi login tidak valid atau telah berakhir.'] },
+      };
+    }
+
+    const permission = await verifyProjectLeaderForTask(
+      supabase,
+      user.id,
+      taskId
+    );
+    if (!permission.authorized) {
+      return {
+        success: false,
+        error: { _form: [permission.message] },
       };
     }
 
@@ -463,6 +651,17 @@ export async function updateTaskBranchAction({
       githubRepo !== undefined
         ? normalizeGithubRepository(githubRepo) || null
         : undefined;
+    if (
+      githubRepo != null &&
+      (typeof githubRepo !== 'string' || (githubRepo.trim() && !sanitizedRepo))
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: ['Masukkan repository GitHub dalam format owner/repo.'],
+        },
+      };
+    }
     const updatePayload: {
       github_branch: string | null;
       github_repo?: string | null;
@@ -567,6 +766,48 @@ export async function updateTaskRoleAssigneeAction({
       return {
         success: false,
         error: { _form: ['Sesi login tidak valid atau telah berakhir.'] },
+      };
+    }
+
+    const permission = await verifyProjectLeaderForTask(
+      supabase,
+      currentUser.id,
+      taskId
+    );
+    if (!permission.authorized) {
+      return {
+        success: false,
+        error: { _form: [permission.message] },
+      };
+    }
+
+    if (
+      role === 'tester' &&
+      userId &&
+      userId === permission.taskRow.developer_id
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Developer tidak dapat ditugaskan sebagai tester pada task yang sama (anti-self-approval).',
+          ],
+        },
+      };
+    }
+
+    if (
+      role === 'developer' &&
+      userId &&
+      userId === permission.taskRow.tester_id
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Tester QA tidak dapat ditugaskan sebagai developer pada task yang sama.',
+          ],
+        },
       };
     }
 
@@ -689,6 +930,33 @@ export async function updateTaskDevStatusAction({
       };
     }
 
+    const actorCheck = await verifyTaskActorForWorkflow(
+      supabase,
+      user.id,
+      taskId
+    );
+    if (!actorCheck.authorized) {
+      return {
+        success: false,
+        error: { _form: [actorCheck.message] },
+      };
+    }
+
+    if (
+      !actorCheck.isDeveloper &&
+      !actorCheck.isProjectLeader &&
+      !actorCheck.isManagement
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Hanya developer yang ditugaskan, leader proyek, atau tim Management yang dapat memperbarui status development.',
+          ],
+        },
+      };
+    }
+
     const updates: {
       dev_status: 'todo' | 'in_progress' | 'dev_done';
       test_status?: 'pending' | 'testing' | 'passed' | 'failed';
@@ -697,6 +965,12 @@ export async function updateTaskDevStatusAction({
       dev_status: devStatus,
       updated_at: new Date().toISOString(),
     };
+
+    if (devStatus === 'dev_done') {
+      updates.test_status = 'testing';
+    } else if (actorCheck.task.test_status === 'passed') {
+      updates.test_status = 'pending';
+    }
 
     const { data: updatedTask, error: updateError } = await supabase
       .from('tasks')
@@ -785,6 +1059,91 @@ export async function updateTaskTestStatusAction({
       };
     }
 
+    const actorCheck = await verifyTaskActorForWorkflow(
+      supabase,
+      user.id,
+      taskId
+    );
+    if (!actorCheck.authorized) {
+      return {
+        success: false,
+        error: { _form: [actorCheck.message] },
+      };
+    }
+
+    // Anti-self-approval: developer cannot mark task as passed
+    if (
+      testStatus === 'passed' &&
+      (user.id === actorCheck.task.developer_id ||
+        user.id === actorCheck.task.assignee_id)
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Developer tidak dapat menandai pengujian passed pada task miliknya sendiri (anti-self-approval).',
+          ],
+        },
+      };
+    }
+
+    // Only assigned tester, project leader, or Management can update test status
+    if (
+      !actorCheck.isTester &&
+      !actorCheck.isProjectLeader &&
+      !actorCheck.isManagement
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Hanya reviewer/tester yang ditugaskan, leader proyek, atau tim Management yang dapat memperbarui status pengujian QA.',
+          ],
+        },
+      };
+    }
+
+    if (testStatus === 'passed') {
+      if (actorCheck.task.dev_status !== 'dev_done') {
+        return {
+          success: false,
+          error: {
+            _form: [
+              'Status development harus selesai (dev_done) sebelum pengujian dapat dinyatakan lulus (passed).',
+            ],
+          },
+        };
+      }
+
+      if (actorCheck.task.test_status !== 'testing') {
+        return {
+          success: false,
+          error: {
+            _form: [
+              'Task harus berada dalam status pengujian (testing) sebelum dapat disetujui (passed).',
+            ],
+          },
+        };
+      }
+
+      const { data: incompleteSubtasks } = await supabase
+        .from('task_subtasks')
+        .select('id')
+        .eq('task_id', taskId)
+        .eq('is_completed', false);
+
+      if (incompleteSubtasks && incompleteSubtasks.length > 0) {
+        return {
+          success: false,
+          error: {
+            _form: [
+              'Seluruh checklist subtask pengujian wajib diselesaikan sebelum task dinyatakan Passed QA.',
+            ],
+          },
+        };
+      }
+    }
+
     const updates: {
       test_status: 'pending' | 'testing' | 'passed' | 'failed';
       test_notes?: string | null;
@@ -798,19 +1157,28 @@ export async function updateTaskTestStatusAction({
       updates.test_notes = testNotes ? testNotes.trim() : null;
     }
 
-    const { data: updatedTask, error: updateError } = await supabase
-      .from('tasks')
-      .update(updates)
-      .eq('id', taskId)
+    let updateQuery = supabase.from('tasks').update(updates).eq('id', taskId);
+
+    if (testStatus === 'passed') {
+      updateQuery = updateQuery
+        .eq('dev_status', 'dev_done')
+        .eq('test_status', 'testing');
+    }
+
+    const { data: updatedTask, error: updateError } = await updateQuery
       .select('id, test_status, test_notes')
       .single();
 
-    if (updateError) {
+    if (updateError || !updatedTask) {
+      const rawError = updateError as { message?: string } | null;
       return {
         success: false,
         error: {
           _form: [
-            updateError.message || 'Gagal memperbarui status pengujian task.',
+            rawError?.message?.includes('PGRST116') || !updatedTask
+              ? 'Gagal memperbarui status pengujian task. Transisi tidak valid atau task telah diperbarui oleh pengguna lain.'
+              : rawError?.message ||
+                'Gagal memperbarui status pengujian task. Transisi tidak valid atau task telah diperbarui oleh pengguna lain.',
           ],
         },
       };
@@ -1083,18 +1451,21 @@ export async function deleteTaskSubtaskAction({
       };
     }
 
-    const { error: deleteError } = await supabase
+    const { data: deletedSubtask, error: deleteError } = await supabase
       .from('task_subtasks')
       .delete()
       .eq('id', subtaskId)
-      .eq('task_id', taskId);
+      .eq('task_id', taskId)
+      .select('id')
+      .maybeSingle();
 
-    if (deleteError) {
+    if (deleteError || !deletedSubtask) {
       return {
         success: false,
         error: {
           _form: [
-            deleteError.message || 'Gagal menghapus subtask dari database.',
+            deleteError?.message ||
+              'Anda tidak memiliki izin atau subtask tidak ditemukan untuk dihapus.',
           ],
         },
       };
@@ -1129,6 +1500,20 @@ export interface RecordAttachmentInput {
   fileSize?: number | null;
   projectId?: string | null;
 }
+
+export interface DeleteTaskAttachmentInput {
+  attachmentId: string;
+  taskId?: string;
+  fileUrl?: string;
+  projectId?: string | null;
+}
+
+export type GetAttachmentSignedUrlInput =
+  | string
+  | {
+      attachmentId?: string;
+      fileUrl?: string;
+    };
 
 /**
  * Upload an attachment file directly via Server Action.
@@ -1183,9 +1568,65 @@ export async function uploadTaskAttachmentAction(
     }
 
     const adminSupabase = createAdminClient();
-    const storagePath = generateAttachmentStoragePath(taskId, file.name);
 
-    // 2. Upload file to Supabase Storage via elevated server client to guarantee success
+    // 2. Authorize actor access to the target task
+    const { data: task, error: taskError } = await adminSupabase
+      .from('tasks')
+      .select(
+        `
+        id,
+        project_id,
+        assignee_id,
+        developer_id,
+        tester_id,
+        projects(
+          id,
+          team_id
+        )
+      `
+      )
+      .eq('id', taskId)
+      .maybeSingle();
+
+    if (taskError || !task) {
+      return {
+        success: false,
+        error: {
+          _form: ['Task tidak ditemukan atau Anda tidak memiliki akses.'],
+        },
+      };
+    }
+
+    const { data: actorProfile } = await adminSupabase
+      .from('profiles')
+      .select('id, role, team_id, teams(name)')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    const isManagement = actorProfile?.teams?.name === 'Management';
+    const isTaskAssignee = [
+      task.assignee_id,
+      task.developer_id,
+      task.tester_id,
+    ].includes(user.id);
+    const isProjectTeamMember =
+      !task.projects?.team_id ||
+      actorProfile?.team_id === task.projects?.team_id;
+
+    if (!isManagement && !isTaskAssignee && !isProjectTeamMember) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Anda tidak memiliki izin untuk mengunggah lampiran pada task ini.',
+          ],
+        },
+      };
+    }
+
+    const storagePath = generateAttachmentStoragePath(task.id, file.name);
+
+    // 3. Upload file to Supabase Storage via elevated server client to guarantee success
     const { error: storageError } = await adminSupabase.storage
       .from(ATTACHMENTS_BUCKET)
       .upload(storagePath, file, {
@@ -1205,11 +1646,11 @@ export async function uploadTaskAttachmentAction(
       };
     }
 
-    // 3. Record metadata in public.task_attachments table
+    // 4. Record metadata in public.task_attachments table
     const { data: attachment, error: insertError } = await adminSupabase
       .from('task_attachments')
       .insert({
-        task_id: taskId,
+        task_id: task.id,
         uploaded_by: user.id,
         file_name: file.name,
         file_url: storagePath,
@@ -1251,10 +1692,10 @@ export async function uploadTaskAttachmentAction(
       };
     }
 
-    if (projectId) {
-      revalidatePath(`/projects/${projectId}`);
+    if (projectId || task.project_id) {
+      revalidatePath(`/projects/${projectId || task.project_id}`);
     }
-    revalidatePath(`/tasks/${taskId}`);
+    revalidatePath(`/tasks/${task.id}`);
 
     return {
       success: true,
@@ -1292,11 +1733,111 @@ export async function recordTaskAttachmentAction(
       };
     }
 
+    if (!input.taskId || !input.fileName || !input.fileUrl) {
+      return {
+        success: false,
+        error: {
+          _form: ['Task ID, nama berkas, dan path berkas wajib diisi.'],
+        },
+      };
+    }
+
+    // 1. File size enforcement (5MB limit)
+    if (
+      input.fileSize !== null &&
+      input.fileSize !== undefined &&
+      !isAllowedTaskAttachmentFileSize(input.fileSize)
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            `Ukuran berkas melebihi batas maksimum ${MAX_TASK_ATTACHMENT_SIZE_LABEL}.`,
+          ],
+        },
+      };
+    }
+
+    // 2. Allowed MIME type verification if provided
+    if (input.fileType && !isAllowedAttachmentMimeType(input.fileType)) {
+      return {
+        success: false,
+        error: { _form: ['Format berkas tidak diizinkan.'] },
+      };
+    }
+
     const adminSupabase = createAdminClient();
+
+    // 3. Authorize actor access to target task
+    const { data: task, error: taskError } = await adminSupabase
+      .from('tasks')
+      .select(
+        `
+        id,
+        project_id,
+        assignee_id,
+        developer_id,
+        tester_id,
+        projects(
+          id,
+          team_id
+        )
+      `
+      )
+      .eq('id', input.taskId)
+      .maybeSingle();
+
+    if (taskError || !task) {
+      return {
+        success: false,
+        error: {
+          _form: ['Task tidak ditemukan atau Anda tidak memiliki akses.'],
+        },
+      };
+    }
+
+    // 4. Storage path binding validation (must match target task ID)
+    const expectedPrefix = `tasks/${task.id}/`;
+    if (!input.fileUrl.startsWith(expectedPrefix)) {
+      return {
+        success: false,
+        error: {
+          _form: ['Path berkas lampiran tidak sesuai dengan ID task tujuan.'],
+        },
+      };
+    }
+
+    const { data: actorProfile } = await adminSupabase
+      .from('profiles')
+      .select('id, role, team_id, teams(name)')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    const isManagement = actorProfile?.teams?.name === 'Management';
+    const isTaskAssignee = [
+      task.assignee_id,
+      task.developer_id,
+      task.tester_id,
+    ].includes(user.id);
+    const isProjectTeamMember =
+      !task.projects?.team_id ||
+      actorProfile?.team_id === task.projects?.team_id;
+
+    if (!isManagement && !isTaskAssignee && !isProjectTeamMember) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Anda tidak memiliki izin untuk mencatat lampiran pada task ini.',
+          ],
+        },
+      };
+    }
+
     const { data: attachment, error: insertError } = await adminSupabase
       .from('task_attachments')
       .insert({
-        task_id: input.taskId,
+        task_id: task.id,
         uploaded_by: user.id,
         file_name: input.fileName,
         file_url: input.fileUrl,
@@ -1333,10 +1874,10 @@ export async function recordTaskAttachmentAction(
       };
     }
 
-    if (input.projectId) {
-      revalidatePath(`/projects/${input.projectId}`);
+    if (input.projectId || task.project_id) {
+      revalidatePath(`/projects/${input.projectId || task.project_id}`);
     }
-    revalidatePath(`/tasks/${input.taskId}`);
+    revalidatePath(`/tasks/${task.id}`);
 
     return {
       success: true,
@@ -1356,13 +1897,11 @@ export async function recordTaskAttachmentAction(
 
 /**
  * Delete an attachment record and remove the file from storage.
+ * Single source of truth: resolves attachment and storage path from database.
  */
-export async function deleteTaskAttachmentAction(input: {
-  attachmentId: string;
-  taskId: string;
-  fileUrl: string;
-  projectId?: string | null;
-}): Promise<ActionState<{ id: string }>> {
+export async function deleteTaskAttachmentAction(
+  input: DeleteTaskAttachmentInput
+): Promise<ActionState<{ id: string }>> {
   try {
     const supabase = await createClient();
     const {
@@ -1377,12 +1916,87 @@ export async function deleteTaskAttachmentAction(input: {
       };
     }
 
+    if (!input.attachmentId) {
+      return {
+        success: false,
+        error: { _form: ['Attachment ID wajib disertakan.'] },
+      };
+    }
+
     const adminSupabase = createAdminClient();
 
-    // 1. Remove object from Supabase Storage
+    // 1. Authoritative lookup of the attachment and its associated task from database
+    const { data: attachment, error: fetchError } = await adminSupabase
+      .from('task_attachments')
+      .select(
+        `
+        id,
+        task_id,
+        file_url,
+        uploaded_by,
+        tasks!inner(
+          id,
+          project_id,
+          assignee_id,
+          developer_id,
+          tester_id,
+          projects(
+            id,
+            team_id
+          )
+        )
+      `
+      )
+      .eq('id', input.attachmentId)
+      .maybeSingle();
+
+    if (fetchError || !attachment) {
+      return {
+        success: false,
+        error: {
+          _form: ['Lampiran tidak ditemukan atau telah dihapus.'],
+        },
+      };
+    }
+
+    // 2. Validate task binding consistency if taskId is provided
+    if (input.taskId && attachment.task_id !== input.taskId) {
+      return {
+        success: false,
+        error: {
+          _form: ['Data task tidak sesuai dengan lampiran yang dituju.'],
+        },
+      };
+    }
+
+    // 3. Verify actor authorization (uploader, project leader, or Management)
+    const { data: actorProfile } = await adminSupabase
+      .from('profiles')
+      .select('id, role, team_id, teams(name)')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    const isUploader = attachment.uploaded_by === user.id;
+    const isManagement = actorProfile?.teams?.name === 'Management';
+    const isProjectLeader =
+      actorProfile?.role === 'leader' &&
+      (!attachment.tasks?.projects?.team_id ||
+        actorProfile?.team_id === attachment.tasks?.projects?.team_id);
+
+    if (!isUploader && !isManagement && !isProjectLeader) {
+      return {
+        success: false,
+        error: {
+          _form: ['Anda tidak memiliki izin untuk menghapus lampiran ini.'],
+        },
+      };
+    }
+
+    // 4. Remove object from Supabase Storage using canonical database path
+    const storagePath = attachment.file_url;
     const { error: storageError } = await adminSupabase.storage
       .from(ATTACHMENTS_BUCKET)
-      .remove([input.fileUrl]);
+      .remove([storagePath]);
 
     if (storageError) {
       console.warn(
@@ -1391,11 +2005,11 @@ export async function deleteTaskAttachmentAction(input: {
       );
     }
 
-    // 2. Delete database record
+    // 5. Delete database record
     const { error: dbError } = await adminSupabase
       .from('task_attachments')
       .delete()
-      .eq('id', input.attachmentId);
+      .eq('id', attachment.id);
 
     if (dbError) {
       return {
@@ -1408,14 +2022,16 @@ export async function deleteTaskAttachmentAction(input: {
       };
     }
 
-    if (input.projectId) {
-      revalidatePath(`/projects/${input.projectId}`);
+    if (input.projectId || attachment.tasks?.project_id) {
+      revalidatePath(
+        `/projects/${input.projectId || attachment.tasks?.project_id}`
+      );
     }
-    revalidatePath(`/tasks/${input.taskId}`);
+    revalidatePath(`/tasks/${attachment.task_id}`);
 
     return {
       success: true,
-      data: { id: input.attachmentId },
+      data: { id: attachment.id },
     };
   } catch (err: unknown) {
     const message =
@@ -1429,11 +2045,15 @@ export async function deleteTaskAttachmentAction(input: {
   }
 }
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * Generate a temporary signed download/preview URL for a private attachment.
+ * Generate a temporary signed download/preview URL for an authorized attachment.
+ * Accepts an attachment UUID or structured input, resolving canonical storage path from DB.
  */
 export async function getAttachmentSignedUrlAction(
-  fileUrl: string
+  input: GetAttachmentSignedUrlInput
 ): Promise<{ success: boolean; signedUrl?: string; error?: string }> {
   try {
     const supabase = await createClient();
@@ -1446,10 +2066,91 @@ export async function getAttachmentSignedUrlAction(
       return { success: false, error: 'Sesi login tidak valid.' };
     }
 
+    let targetId: string | null = null;
+    let targetFileUrl: string | null = null;
+
+    if (typeof input === 'string') {
+      if (UUID_REGEX.test(input)) {
+        targetId = input;
+      } else {
+        targetFileUrl = input;
+      }
+    } else if (input && typeof input === 'object') {
+      targetId = input.attachmentId || null;
+      targetFileUrl = input.fileUrl || null;
+    }
+
+    if (!targetId && !targetFileUrl) {
+      return { success: false, error: 'Identitas lampiran tidak disediakan.' };
+    }
+
     const adminSupabase = createAdminClient();
+
+    // 1. Authoritative lookup of the attachment record from database
+    let query = adminSupabase.from('task_attachments').select(
+      `
+        id,
+        task_id,
+        file_url,
+        uploaded_by,
+        tasks!inner(
+          id,
+          project_id,
+          assignee_id,
+          developer_id,
+          tester_id,
+          projects(
+            id,
+            team_id
+          )
+        )
+      `
+    );
+
+    if (targetId) {
+      query = query.eq('id', targetId);
+    } else if (targetFileUrl) {
+      query = query.eq('file_url', targetFileUrl);
+    }
+
+    const { data: attachment, error: fetchError } = await query.maybeSingle();
+
+    if (fetchError || !attachment) {
+      return {
+        success: false,
+        error: 'Lampiran tidak ditemukan atau Anda tidak memiliki akses.',
+      };
+    }
+
+    // 2. Authorize viewer access to the task/attachment
+    const { data: actorProfile } = await adminSupabase
+      .from('profiles')
+      .select('id, role, team_id, teams(name)')
+      .eq('id', user.id)
+      .maybeSingle();
+
+    const isManagement = actorProfile?.teams?.name === 'Management';
+    const isUploader = attachment.uploaded_by === user.id;
+    const isAssigned = [
+      attachment.tasks?.assignee_id,
+      attachment.tasks?.developer_id,
+      attachment.tasks?.tester_id,
+    ].includes(user.id);
+    const isProjectTeamMember =
+      !attachment.tasks?.projects?.team_id ||
+      actorProfile?.team_id === attachment.tasks?.projects?.team_id;
+
+    if (!isManagement && !isUploader && !isAssigned && !isProjectTeamMember) {
+      return {
+        success: false,
+        error: 'Anda tidak memiliki izin untuk mengunduh lampiran ini.',
+      };
+    }
+
+    // 3. Generate signed URL strictly from canonical storage path in database
     const { data, error } = await adminSupabase.storage
       .from(ATTACHMENTS_BUCKET)
-      .createSignedUrl(fileUrl, 3600); // 1 hour expiration
+      .createSignedUrl(attachment.file_url, 3600); // 1 hour expiration
 
     if (error || !data?.signedUrl) {
       return {
@@ -1519,6 +2220,71 @@ export async function openPullRequestAction({
       };
     }
 
+    const actorCheck = await verifyTaskActorForWorkflow(
+      supabase,
+      user.id,
+      taskId
+    );
+    if (!actorCheck.authorized) {
+      return {
+        success: false,
+        error: { _form: [actorCheck.message] },
+      };
+    }
+
+    if (
+      !actorCheck.isDeveloper &&
+      !actorCheck.isProjectLeader &&
+      !actorCheck.isManagement
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Hanya developer yang ditugaskan, leader proyek, atau tim Management yang dapat mengajukan Pull Request / QA.',
+          ],
+        },
+      };
+    }
+
+    if (
+      reviewerId &&
+      (reviewerId === user.id ||
+        reviewerId === actorCheck.task.developer_id ||
+        reviewerId === actorCheck.task.assignee_id)
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Developer tidak dapat menugaskan diri sendiri sebagai reviewer/tester (anti-self-approval).',
+          ],
+        },
+      };
+    }
+
+    if (!reviewerId && actorCheck.task.tester_id === user.id) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Developer tidak dapat menjadi reviewer untuk task miliknya sendiri.',
+          ],
+        },
+      };
+    }
+
+    if (actorCheck.task.test_status === 'passed') {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Task telah disetujui (Passed QA) dan tidak dapat diajukan ulang tanpa revisi.',
+          ],
+        },
+      };
+    }
+
     const updates: {
       dev_status: 'dev_done';
       test_status: 'testing';
@@ -1548,11 +2314,12 @@ export async function openPullRequestAction({
     }
 
     // Auto-transition column to Review if column exists in the project
-    if (projectId) {
+    const effectiveProjectId = projectId || actorCheck.task.project_id;
+    if (effectiveProjectId) {
       const { data: cols } = await supabase
         .from('board_columns')
         .select('id, name')
-        .eq('project_id', projectId);
+        .eq('project_id', effectiveProjectId);
 
       if (cols && cols.length > 0) {
         const reviewCol = cols.find((c) => {
@@ -1669,6 +2436,63 @@ export async function requestChangesAction({
       };
     }
 
+    const actorCheck = await verifyTaskActorForWorkflow(
+      supabase,
+      user.id,
+      taskId
+    );
+    if (!actorCheck.authorized) {
+      return {
+        success: false,
+        error: { _form: [actorCheck.message] },
+      };
+    }
+
+    // Anti-self-approval: developer cannot request changes on their own task
+    if (
+      user.id === actorCheck.task.developer_id ||
+      user.id === actorCheck.task.assignee_id
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Developer tidak dapat melakukan request changes pada task miliknya sendiri.',
+          ],
+        },
+      };
+    }
+
+    // Only assigned tester, project leader, or Management can request changes
+    if (
+      !actorCheck.isTester &&
+      !actorCheck.isProjectLeader &&
+      !actorCheck.isManagement
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Hanya reviewer/tester yang ditugaskan, leader proyek, atau tim Management yang dapat meminta revisi (Request Changes).',
+          ],
+        },
+      };
+    }
+
+    if (
+      actorCheck.task.dev_status !== 'dev_done' ||
+      actorCheck.task.test_status === 'passed'
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Request Changes hanya dapat diajukan pada task yang sedang dalam tahap pengujian / review.',
+          ],
+        },
+      };
+    }
+
     const updates: {
       dev_status: 'in_progress';
       test_status: 'failed';
@@ -1683,11 +2507,12 @@ export async function requestChangesAction({
     };
 
     // Auto-transition column back to In Progress if column exists in the project
-    if (projectId) {
+    const effectiveProjectId = projectId || actorCheck.task.project_id;
+    if (effectiveProjectId) {
       const { data: cols } = await supabase
         .from('board_columns')
         .select('id, name')
-        .eq('project_id', projectId);
+        .eq('project_id', effectiveProjectId);
 
       if (cols && cols.length > 0) {
         const inProgressCol = cols.find((c) => {
@@ -1794,6 +2619,82 @@ export async function mergePullRequestAction({
       };
     }
 
+    const actorCheck = await verifyTaskActorForWorkflow(
+      supabase,
+      user.id,
+      taskId
+    );
+    if (!actorCheck.authorized) {
+      return {
+        success: false,
+        error: { _form: [actorCheck.message] },
+      };
+    }
+
+    // Anti-self-approval: developer cannot merge their own PR
+    if (
+      user.id === actorCheck.task.developer_id ||
+      user.id === actorCheck.task.assignee_id
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Developer tidak dapat menyetujui atau melakukan merge pull request pada task miliknya sendiri (anti-self-approval).',
+          ],
+        },
+      };
+    }
+
+    // Only assigned tester, project leader, or Management can merge PR
+    if (
+      !actorCheck.isTester &&
+      !actorCheck.isProjectLeader &&
+      !actorCheck.isManagement
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Hanya reviewer/tester yang ditugaskan, leader proyek, atau tim Management yang dapat melakukan merge Pull Request.',
+          ],
+        },
+      };
+    }
+
+    // Task must be in review: dev_done and testing
+    if (
+      actorCheck.task.dev_status !== 'dev_done' ||
+      actorCheck.task.test_status !== 'testing'
+    ) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Task harus berada dalam status pengujian (testing) dan selesai dikerjakan (dev_done) sebelum di-merge.',
+          ],
+        },
+      };
+    }
+
+    // Verify all subtasks checklist are completed
+    const { data: incompleteSubtasks } = await supabase
+      .from('task_subtasks')
+      .select('id')
+      .eq('task_id', taskId)
+      .eq('is_completed', false);
+
+    if (incompleteSubtasks && incompleteSubtasks.length > 0) {
+      return {
+        success: false,
+        error: {
+          _form: [
+            'Seluruh checklist subtask pengujian wajib diselesaikan sebelum pull request dapat di-merge.',
+          ],
+        },
+      };
+    }
+
     const updates: {
       dev_status: 'dev_done';
       test_status: 'passed';
@@ -1811,11 +2712,12 @@ export async function mergePullRequestAction({
     }
 
     // Auto-transition column to Done / Selesai in the project
-    if (projectId) {
+    const effectiveProjectId = projectId || actorCheck.task.project_id;
+    if (effectiveProjectId) {
       const { data: cols } = await supabase
         .from('board_columns')
         .select('id, name, position')
-        .eq('project_id', projectId)
+        .eq('project_id', effectiveProjectId)
         .order('position', { ascending: false });
 
       if (cols && cols.length > 0) {
@@ -1839,14 +2741,22 @@ export async function mergePullRequestAction({
       .from('tasks')
       .update(updates)
       .eq('id', taskId)
+      .eq('dev_status', 'dev_done')
+      .eq('test_status', 'testing')
       .select('id, dev_status, test_status, column_id')
       .single();
 
-    if (updateError) {
+    if (updateError || !updatedTask) {
+      const rawError = updateError as { message?: string } | null;
       return {
         success: false,
         error: {
-          _form: [updateError.message || 'Gagal melakukan Merge Pull Request.'],
+          _form: [
+            rawError?.message?.includes('PGRST116') || !updatedTask
+              ? 'Gagal melakukan Merge Pull Request. Status task telah berubah atau tidak memenuhi prasyarat pengujian.'
+              : rawError?.message ||
+                'Gagal melakukan Merge Pull Request. Status task telah berubah atau tidak memenuhi prasyarat pengujian.',
+          ],
         },
       };
     }

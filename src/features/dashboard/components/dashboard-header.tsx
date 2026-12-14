@@ -116,15 +116,17 @@ export function DashboardHeader({
           />
         </React.Suspense>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          <React.Suspense
-            fallback={
-              <div className="h-8 w-24 animate-pulse rounded-lg bg-muted/60" />
-            }
-          >
-            <DashboardExportButton variant="toolbar" />
-          </React.Suspense>
-        </div>
+        {isLeader && (
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            <React.Suspense
+              fallback={
+                <div className="h-8 w-24 animate-pulse rounded-lg bg-muted/60" />
+              }
+            >
+              <DashboardExportButton variant="toolbar" />
+            </React.Suspense>
+          </div>
+        )}
       </div>
     </div>
   );

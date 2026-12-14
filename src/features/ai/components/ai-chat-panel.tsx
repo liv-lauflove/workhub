@@ -38,7 +38,6 @@ export function AiChatPanel({
   onClose,
   userName,
   userRole,
-  teamName,
   userAvatarUrl,
   className,
 }: AiChatPanelProps) {
@@ -88,13 +87,9 @@ export function AiChatPanel({
       setLastFailedPrompt(null);
 
       try {
+        // Identity, role, and team scope are derived strictly on the server (Issue #157).
         const result = await sendAiChatMessageAction({
           prompt,
-          context: {
-            userName,
-            userRole,
-            teamName,
-          },
         });
 
         if (!result.success) {
@@ -129,6 +124,7 @@ export function AiChatPanel({
           isCached: result.data?.isCached,
           provider: result.data?.provider,
           model: result.data?.model,
+          sources: result.data?.sources,
         };
 
         setMessages((prev) => [...prev, assistantMessage]);
@@ -157,7 +153,7 @@ export function AiChatPanel({
         setStatus('error');
       }
     },
-    [input, status, userName, userRole, teamName]
+    [input, status]
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

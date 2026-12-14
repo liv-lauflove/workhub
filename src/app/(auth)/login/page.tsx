@@ -5,6 +5,7 @@ export const metadata = {
   description: 'Masuk ke dashboard Workhub Task & Performance',
 };
 
-export default function LoginPage() {
-  return <LoginForm />;
+export default async function LoginPage({ searchParams }: PageProps<'/login'>) {
+  const { error } = await searchParams;
+  return <LoginForm oauthFailed={error === 'oauth_failed'} />;
 }

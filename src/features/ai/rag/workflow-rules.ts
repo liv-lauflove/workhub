@@ -71,7 +71,7 @@ export const WORKHUB_WORKFLOW_RULES: WorkflowSection[] = [
     rules: [
       'Format branch yang direkomendasikan: `<tipe>/<issue-number>-<deskripsi-singkat>` (misal: `feat/issue-46-guardrails` atau `fix/issue-12-login-bug`).',
       'Nama branch hanya boleh mengandung huruf kecil, angka, strip (-), garis bawah (_), dan garis miring (/).',
-      'Menghubungkan branch di task detail memungkinkan pelacakan otomatis commit dan pull request secara real-time.',
+      'Di detail task, isi branch dan repository lengkap (owner/repo) agar commit dari push berikutnya tercatat pada task.',
     ],
   },
 ];

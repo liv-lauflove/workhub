@@ -1,17 +1,39 @@
 'use server';
 
 import { createAdminClient } from '@/lib/supabase/admin';
+import { createClient } from '@/lib/supabase/server';
+import {
+  redactSensitiveText,
+  summarizeInvitationForLog,
+} from '@/lib/log-sanitizer';
 import { revalidatePath } from 'next/cache';
 import { getUserProfile } from '@/features/auth/queries/auth.queries';
 import { isManagementTeam, MANAGEMENT_TEAM_ID } from '../queries/team.queries';
+import { isInvitationExpired } from '../invitation-utils';
 import type { ActionState } from '@/types/global';
 import { z } from 'zod';
 
 const uuidRegex =
   /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
+const memberRoleSchema = z.object({
+  userId: z.string().regex(uuidRegex, 'Anggota tidak valid').toLowerCase(),
+  teamId: z.string().regex(uuidRegex, 'Tim tidak valid').toLowerCase(),
+  role: z.enum(['leader', 'member']),
+});
+
+const memberCapacitySchema = z.object({
+  userId: z.string().regex(uuidRegex, 'Anggota tidak valid').toLowerCase(),
+  teamId: z.string().regex(uuidRegex, 'Tim tidak valid').toLowerCase(),
+  capacityPoints: z.coerce
+    .number()
+    .int('Kapasitas poin harus berupa bilangan bulat')
+    .min(10, 'Kapasitas poin minimal 10')
+    .max(1000, 'Kapasitas poin maksimal 1000'),
+});
+
 const inviteSchema = z.object({
-  email: z.string().email('Format email tidak valid'),
+  email: z.string().trim().email('Format email tidak valid'),
   role: z.enum(['leader', 'member'], {
     message: 'Role harus dipilih',
   }),
@@ -283,26 +305,20 @@ export async function inviteTeamMember(
 
   if (input instanceof FormData) {
     rawData = {
-      email: (input.get('email') as string)?.trim(),
+      email: (input.get('email') as string)?.trim().toLowerCase(),
       role: (input.get('role') as string)?.trim(),
       teamId: (input.get('teamId') as string)?.trim(),
     };
   } else {
     rawData = {
-      email: input.email?.trim(),
+      email: input.email?.trim().toLowerCase(),
       role: input.role,
       teamId: input.teamId?.trim(),
     };
   }
 
-  console.log('🔥 [inviteTeamMember] Action received:', rawData);
-
   const parsed = inviteSchema.safeParse(rawData);
   if (!parsed.success) {
-    console.warn(
-      '❌ [inviteTeamMember] Validation failed:',
-      parsed.error.flatten().fieldErrors
-    );
     return {
       success: false,
       error: parsed.error.flatten().fieldErrors,
@@ -311,10 +327,8 @@ export async function inviteTeamMember(
 
   // Verify the current user is a leader of this team
   const profile = await getUserProfile();
-  console.log('👤 [inviteTeamMember] Current user profile:', profile);
 
   if (!profile) {
-    console.error('❌ [inviteTeamMember] No profile found for current user');
     return {
       success: false,
       error: { _form: ['Sesi Anda tidak valid. Silakan login kembali.'] },
@@ -322,10 +336,6 @@ export async function inviteTeamMember(
   }
 
   if (profile.role !== 'leader') {
-    console.error(
-      '❌ [inviteTeamMember] User is not a leader. Role:',
-      profile.role
-    );
     return {
       success: false,
       error: {
@@ -336,34 +346,49 @@ export async function inviteTeamMember(
 
   const isManagement = await isManagementTeam(profile.team_id);
   if (!isManagement && profile.team_id !== parsed.data.teamId) {
-    console.error(
-      '❌ [inviteTeamMember] Team mismatch:',
-      profile.team_id,
-      'vs',
-      parsed.data.teamId
-    );
     return {
       success: false,
       error: { _form: ['Anda tidak memiliki akses ke tim ini.'] },
     };
   }
 
+  const normalizedEmail = parsed.data.email.trim().toLowerCase();
   const admin = createAdminClient();
 
   // Check if email already has a pending invitation
-  const { data: existing, error: checkError } = await admin
+  const { data: existingList, error: checkError } = await admin
     .from('team_invitations')
-    .select('id')
-    .eq('email', parsed.data.email)
-    .eq('status', 'pending')
-    .maybeSingle();
+    .select('id, expires_at')
+    .ilike('email', normalizedEmail)
+    .eq('status', 'pending');
 
   if (checkError) {
-    console.error('❌ [inviteTeamMember] Check existing error:', checkError);
+    console.error(
+      '[inviteTeamMember] Failed to check existing invitations:',
+      redactSensitiveText(checkError.message)
+    );
   }
 
-  if (existing) {
-    console.warn('⚠️ [inviteTeamMember] Email already has pending invitation');
+  const records = Array.isArray(existingList)
+    ? existingList
+    : existingList
+      ? [existingList]
+      : [];
+
+  let hasActivePending = false;
+  const now = new Date();
+  for (const inv of records) {
+    if (isInvitationExpired(inv.expires_at, now)) {
+      await admin
+        .from('team_invitations')
+        .update({ status: 'expired' })
+        .eq('id', inv.id);
+    } else {
+      hasActivePending = true;
+    }
+  }
+
+  if (hasActivePending) {
     return {
       success: false,
       error: { email: ['Email ini sudah memiliki undangan yang pending.'] },
@@ -373,31 +398,41 @@ export async function inviteTeamMember(
   // Generate a unique invitation token
   const token = crypto.randomUUID();
 
-  // Insert into team_invitations table using admin client with pending status
+  // Insert into team_invitations table using admin client with pending status.
+  // Select only `id` so the secret invitation token is never echoed back into logs.
   const { data: insertedData, error: insertError } = await admin
     .from('team_invitations')
     .insert({
       team_id: parsed.data.teamId,
-      email: parsed.data.email,
+      email: normalizedEmail,
       role: parsed.data.role,
       invited_by: profile.id,
       token,
       status: 'pending',
     })
-    .select()
+    .select('id')
     .single();
 
   if (insertError) {
-    console.error('❌ [inviteTeamMember] Insert DB error:', insertError);
+    console.error(
+      '[inviteTeamMember] Failed to create invitation:',
+      redactSensitiveText(insertError.message)
+    );
     return {
       success: false,
       error: { _form: [insertError.message] },
     };
   }
 
-  console.log(
-    '✅ [inviteTeamMember] Successfully created pending invitation:',
-    insertedData
+  console.info(
+    '[inviteTeamMember] Created pending invitation',
+    summarizeInvitationForLog({
+      id: insertedData?.id,
+      teamId: parsed.data.teamId,
+      role: parsed.data.role,
+      status: 'pending',
+      actorId: profile.id,
+    })
   );
 
   revalidatePath('/team');
@@ -441,12 +476,59 @@ export async function revokeInvitation(
   }
 
   const admin = createAdminClient();
+  const { data: invitation, error: lookupError } = await admin
+    .from('team_invitations')
+    .select('id, status, expires_at')
+    .eq('id', invitationId)
+    .eq('team_id', teamId)
+    .maybeSingle();
+
+  if (lookupError) {
+    return {
+      success: false,
+      error: { _form: [lookupError.message] },
+    };
+  }
+
+  if (!invitation) {
+    return {
+      success: false,
+      error: { _form: ['Undangan tidak ditemukan.'] },
+    };
+  }
+
+  const now = new Date();
+  if (
+    invitation.status === 'pending' &&
+    isInvitationExpired(invitation.expires_at, now)
+  ) {
+    await admin
+      .from('team_invitations')
+      .update({ status: 'expired' })
+      .eq('id', invitation.id)
+      .eq('status', 'pending');
+
+    revalidatePath('/team');
+    return {
+      success: false,
+      error: { _form: ['Undangan sudah kedaluwarsa.'] },
+    };
+  }
+
+  if (invitation.status !== 'pending') {
+    return {
+      success: false,
+      error: { _form: ['Undangan sudah tidak aktif.'] },
+    };
+  }
+
   const { error } = await admin
     .from('team_invitations')
     .update({ status: 'revoked' })
     .eq('id', invitationId)
     .eq('team_id', teamId)
-    .eq('status', 'pending');
+    .eq('status', 'pending')
+    .gt('expires_at', now.toISOString());
 
   if (error) {
     return {
@@ -467,16 +549,18 @@ export async function updateMemberRole(
   _prevState: ActionState | null,
   formData: FormData
 ): Promise<ActionState> {
-  const userId = formData.get('userId') as string;
-  const newRole = formData.get('role') as 'leader' | 'member';
-  const teamId = formData.get('teamId') as string;
-
-  if (!userId || !newRole || !teamId) {
+  const parsed = memberRoleSchema.safeParse({
+    userId: formData.get('userId'),
+    teamId: formData.get('teamId'),
+    role: formData.get('role'),
+  });
+  if (!parsed.success) {
     return {
       success: false,
-      error: { _form: ['Data tidak lengkap.'] },
+      error: { _form: ['Data anggota, tim, atau role tidak valid.'] },
     };
   }
+  const { userId, teamId, role: newRole } = parsed.data;
 
   const profile = await getUserProfile();
   if (!profile || profile.role !== 'leader') {
@@ -494,40 +578,19 @@ export async function updateMemberRole(
     };
   }
 
-  // Prevent leader from demoting themselves if they are the only leader
-  if (profile.id === userId && newRole === 'member') {
-    const { createClient } = await import('@/lib/supabase/server');
-    const supabase = await createClient();
-    const { count } = await supabase
-      .from('profiles')
-      .select('*', { count: 'exact', head: true })
-      .eq('team_id', teamId)
-      .eq('role', 'leader');
-
-    if (count && count <= 1) {
-      return {
-        success: false,
-        error: {
-          _form: [
-            'Anda adalah leader terakhir. Promosikan anggota lain sebelum turun jabatan.',
-          ],
-        },
-      };
-    }
-  }
-
-  const { createClient } = await import('@/lib/supabase/server');
   const supabase = await createClient();
-  const { error } = await supabase
-    .from('profiles')
-    .update({ role: newRole })
-    .eq('id', userId)
-    .eq('team_id', teamId);
+  const { data, error } = await supabase.rpc('update_team_member', {
+    p_user_id: userId,
+    p_team_id: teamId,
+    p_role: newRole,
+  });
 
-  if (error) {
+  if (error || data !== userId) {
     return {
       success: false,
-      error: { _form: [error.message] },
+      error: {
+        _form: [error?.message || 'Perubahan role anggota tidak berhasil.'],
+      },
     };
   }
 
@@ -543,28 +606,18 @@ export async function updateMemberCapacity(
   _prevState: ActionState | null,
   formData: FormData
 ): Promise<ActionState> {
-  const userId = formData.get('userId') as string;
-  const teamId = formData.get('teamId') as string;
-  const rawPoints = formData.get('capacityPoints') as string;
-  const capacityPoints = parseInt(rawPoints, 10);
-
-  if (!userId || !teamId || isNaN(capacityPoints)) {
+  const parsed = memberCapacitySchema.safeParse({
+    userId: formData.get('userId'),
+    teamId: formData.get('teamId'),
+    capacityPoints: formData.get('capacityPoints'),
+  });
+  if (!parsed.success) {
     return {
       success: false,
-      error: { _form: ['Data tidak lengkap atau format poin tidak valid.'] },
+      error: { _form: ['Data anggota, tim, atau kapasitas poin tidak valid.'] },
     };
   }
-
-  if (capacityPoints < 10 || capacityPoints > 1000) {
-    return {
-      success: false,
-      error: {
-        capacityPoints: [
-          'Kapasitas poin harus berada di antara 10 hingga 1000 poin.',
-        ],
-      },
-    };
-  }
+  const { userId, teamId, capacityPoints } = parsed.data;
 
   const profile = await getUserProfile();
   if (!profile || profile.role !== 'leader') {
@@ -588,18 +641,21 @@ export async function updateMemberCapacity(
     };
   }
 
-  const { createClient } = await import('@/lib/supabase/server');
   const supabase = await createClient();
-  const { error } = await supabase
-    .from('profiles')
-    .update({ capacity_points: capacityPoints })
-    .eq('id', userId)
-    .eq('team_id', teamId);
+  const { data, error } = await supabase.rpc('update_team_member', {
+    p_user_id: userId,
+    p_team_id: teamId,
+    p_capacity_points: capacityPoints,
+  });
 
-  if (error) {
+  if (error || data !== userId) {
     return {
       success: false,
-      error: { _form: [error.message] },
+      error: {
+        _form: [
+          error?.message || 'Perubahan kapasitas anggota tidak berhasil.',
+        ],
+      },
     };
   }
 

@@ -1,5 +1,5 @@
 -- =====================================================================
--- Workhub (Task & Performance Dashboard) — Database Schema (Supabase Postgres)
+-- Workhub (Task & Performance Dashboard): Database Schema (Supabase Postgres)
 -- =====================================================================
 -- Referensi skema lengkap yang mencakup seluruh 17 migrasi aktif:
 -- - Dynamic Teams (Management role governance)
@@ -14,7 +14,7 @@
 create extension if not exists "pgcrypto";
 
 -- ---------------------------------------------------------------------
--- 1. Teams (Dynamic Teams — dikelola oleh Leader dengan posisi Management)
+-- 1. Teams (Dynamic Teams, dikelola oleh Leader dengan posisi Management)
 -- ---------------------------------------------------------------------
 create table teams (
   id          uuid primary key default gen_random_uuid(),
@@ -112,7 +112,7 @@ create table milestones (
 );
 
 -- ---------------------------------------------------------------------
--- 7. Projects (Level menengah — terikat ke satu Milestone dan satu Tim)
+-- 7. Projects (Level menengah, terikat ke satu Milestone dan satu Tim)
 -- ---------------------------------------------------------------------
 create type project_status as enum ('planned', 'in_progress', 'completed', 'blocked');
 
@@ -141,18 +141,20 @@ create table board_columns (
   name        text not null,          -- Default: 'To Do', 'In Progress', 'Review', 'Done'
   position    int not null,
   is_default  boolean not null default false,
-  unique (project_id, position)
+  unique (project_id, position),
+  constraint board_columns_id_project_id_key unique (id, project_id)
 );
 
 -- ---------------------------------------------------------------------
--- 9. Tasks (Unit kerja terkecil — mendukung Dual-Assignee Dev & QA + Multi-Repo)
+-- 9. Tasks (Unit kerja terkecil, mendukung Dual-Assignee Dev & QA + Multi-Repo)
 -- ---------------------------------------------------------------------
 create type task_origin as enum ('normal', 'cs_complaint');
 
 create table tasks (
   id              uuid primary key default gen_random_uuid(),
-  project_id      uuid references projects(id) on delete cascade,
-  column_id       uuid not null references board_columns(id),
+  project_id      uuid not null references projects(id) on delete cascade,
+  column_id       uuid not null,
+  constraint tasks_column_id_fkey foreign key (column_id, project_id) references board_columns(id, project_id),
   title           text not null,
   description     text,
   assignee_id     uuid references profiles(id) on delete set null,

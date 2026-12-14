@@ -15,7 +15,6 @@ interface TaskStatusSelectorProps {
   taskId: string;
   currentColumnId?: string;
   currentColumnName?: string;
-  projectId?: string | null;
   availableColumns: ColumnOption[];
 }
 
@@ -91,7 +90,6 @@ export function TaskStatusSelector({
   taskId,
   currentColumnId,
   currentColumnName,
-  projectId,
   availableColumns,
 }: TaskStatusSelectorProps) {
   const [selectedColumnId, setSelectedColumnId] = React.useState(
@@ -141,7 +139,6 @@ export function TaskStatusSelector({
       const res = await updateTaskColumnAction({
         taskId,
         targetColumnId: column.id,
-        projectId: projectId || '',
       });
 
       if (res.success) {

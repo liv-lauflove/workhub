@@ -1,6 +1,7 @@
 import { updateSession } from '@/lib/supabase/middleware';
 import { type NextRequest, NextResponse } from 'next/server';
-import { rateLimiter, RATE_LIMIT_CONFIGS, getClientIp } from '@/lib/rate-limit';
+import { RATE_LIMIT_CONFIGS, getClientIp } from '@/lib/rate-limit';
+import { consumeSharedQuota, QuotaError } from '@/lib/security-quota';
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -17,13 +18,40 @@ export async function middleware(request: NextRequest) {
 
   if (!isHealthCheck) {
     const tier = isAuthRoute ? 'auth' : isApiRoute ? 'api' : 'standard';
-    const rateConfig = RATE_LIMIT_CONFIGS[tier];
-    const clientIp = getClientIp(request.headers);
-    const rateLimitKey = `${clientIp}:${tier}`;
+    const limit = RATE_LIMIT_CONFIGS[tier];
+    let rateResult;
+    try {
+      const ip = getClientIp(request.headers);
+      if (ip)
+        rateResult = await consumeSharedQuota(
+          `network:${tier}:${ip}`,
+          limit,
+          60
+        );
+    } catch (error) {
+      const retryAfter = error instanceof QuotaError ? error.retryAfter : 30;
+      const message = 'Layanan sementara tidak tersedia. Silakan coba lagi.';
+      const init = {
+        status: 503,
+        headers: { 'Retry-After': String(retryAfter) },
+      };
+      return isApiRoute
+        ? NextResponse.json(
+            { error: 'Service Unavailable', message, retryAfter },
+            init
+          )
+        : new NextResponse(message, init);
+    }
 
-    const rateResult = rateLimiter.check(rateLimitKey, rateConfig);
-
-    if (!rateResult.success) {
+    if (rateResult && !rateResult.allowed) {
+      const headers = {
+        'Retry-After': String(rateResult.retryAfter),
+        'X-RateLimit-Limit': String(limit),
+        'X-RateLimit-Remaining': '0',
+        'X-RateLimit-Reset': String(
+          Math.ceil(Date.now() / 1000) + rateResult.retryAfter
+        ),
+      };
       // 429 response for API calls
       if (isApiRoute) {
         return NextResponse.json(
@@ -33,15 +61,7 @@ export async function middleware(request: NextRequest) {
               'Terlalu banyak permintaan dalam waktu singkat. Silakan coba beberapa saat lagi.',
             retryAfter: rateResult.retryAfter,
           },
-          {
-            status: 429,
-            headers: {
-              'Retry-After': String(rateResult.retryAfter),
-              'X-RateLimit-Limit': String(rateResult.limit),
-              'X-RateLimit-Remaining': '0',
-              'X-RateLimit-Reset': String(rateResult.reset),
-            },
-          }
+          { status: 429, headers }
         );
       }
 
@@ -52,7 +72,7 @@ export async function middleware(request: NextRequest) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>429 - Terlalu Banyak Permintaan — Workhub</title>
+  <title>429 - Terlalu Banyak Permintaan | Workhub</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; background: #0f172a; color: #f8fafc; text-align: center; padding: 1.5rem; }
     .card { background: #1e293b; border: 1px solid #334155; border-radius: 1rem; padding: 2.5rem; max-width: 440px; box-shadow: 0 20px 25px -5px rgba(0,0,0,0.5); }
@@ -73,10 +93,7 @@ export async function middleware(request: NextRequest) {
           status: 429,
           headers: {
             'Content-Type': 'text/html; charset=utf-8',
-            'Retry-After': String(rateResult.retryAfter),
-            'X-RateLimit-Limit': String(rateResult.limit),
-            'X-RateLimit-Remaining': '0',
-            'X-RateLimit-Reset': String(rateResult.reset),
+            ...headers,
           },
         }
       );
@@ -89,6 +106,7 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
+  runtime: 'nodejs',
   matcher: [
     /*
      * Match all request paths except for:

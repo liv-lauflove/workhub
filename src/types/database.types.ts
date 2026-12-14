@@ -16,7 +16,8 @@ export type Database = {
     Tables: {
       activity_log: {
         Row: {
-          actor_id: string;
+          actor_id: string | null;
+          actor_type: 'user' | 'system';
           created_at: string;
           field_name: string;
           id: string;
@@ -25,7 +26,8 @@ export type Database = {
           task_id: string;
         };
         Insert: {
-          actor_id: string;
+          actor_id?: string | null;
+          actor_type?: 'user' | 'system';
           created_at?: string;
           field_name: string;
           id?: string;
@@ -34,7 +36,8 @@ export type Database = {
           task_id: string;
         };
         Update: {
-          actor_id?: string;
+          actor_id?: string | null;
+          actor_type?: 'user' | 'system';
           created_at?: string;
           field_name?: string;
           id?: string;
@@ -59,32 +62,108 @@ export type Database = {
           },
         ];
       };
-      ai_query_cache: {
+      ai_knowledge_documents: {
         Row: {
-          created_at: string;
-          expires_at: string | null;
           id: string;
-          query_hash: string;
-          query_text: string;
-          response_text: string;
+          team_id: string;
+          version: number;
+          title: string;
+          markdown: string;
+          status: string;
+          uploaded_by: string | null;
+          created_at: string;
+          published_at: string | null;
         };
         Insert: {
-          created_at?: string;
-          expires_at?: string | null;
           id?: string;
+          team_id: string;
+          version: number;
+          title: string;
+          markdown: string;
+          status?: string;
+          uploaded_by?: string | null;
+          created_at?: string;
+          published_at?: string | null;
+        };
+        Update: Partial<
+          Database['public']['Tables']['ai_knowledge_documents']['Insert']
+        >;
+        Relationships: [
+          {
+            foreignKeyName: 'ai_knowledge_documents_team_id_fkey';
+            columns: ['team_id'];
+            isOneToOne: false;
+            referencedRelation: 'teams';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'ai_knowledge_documents_uploaded_by_fkey';
+            columns: ['uploaded_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      ai_query_cache: {
+        Row: {
+          cache_scope: string;
+          created_at: string;
+          expires_at: string;
+          id: string;
+          model: string;
+          prompt_version: string;
+          provider: string;
           query_hash: string;
           query_text: string;
           response_text: string;
+          team_id: string | null;
+          user_id: string;
+        };
+        Insert: {
+          cache_scope?: string;
+          created_at?: string;
+          expires_at?: string;
+          id?: string;
+          model?: string;
+          prompt_version?: string;
+          provider?: string;
+          query_hash: string;
+          query_text: string;
+          response_text: string;
+          team_id?: string | null;
+          user_id: string;
         };
         Update: {
+          cache_scope?: string;
           created_at?: string;
-          expires_at?: string | null;
+          expires_at?: string;
           id?: string;
+          model?: string;
+          prompt_version?: string;
+          provider?: string;
           query_hash?: string;
           query_text?: string;
           response_text?: string;
+          team_id?: string | null;
+          user_id?: string;
         };
-        Relationships: [];
+        Relationships: [
+          {
+            foreignKeyName: 'ai_query_cache_team_id_fkey';
+            columns: ['team_id'];
+            isOneToOne: false;
+            referencedRelation: 'teams';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'ai_query_cache_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
       };
       ai_suggestion_overrides: {
         Row: {
@@ -288,7 +367,7 @@ export type Database = {
       };
       github_integrations: {
         Row: {
-          access_token: string;
+          link_method: 'manual' | 'oauth';
           connected_at: string;
           github_user_id: string;
           id: string;
@@ -296,7 +375,7 @@ export type Database = {
           user_id: string;
         };
         Insert: {
-          access_token: string;
+          link_method?: 'manual' | 'oauth';
           connected_at?: string;
           github_user_id: string;
           id?: string;
@@ -304,7 +383,7 @@ export type Database = {
           user_id: string;
         };
         Update: {
-          access_token?: string;
+          link_method?: 'manual' | 'oauth';
           connected_at?: string;
           github_user_id?: string;
           id?: string;
@@ -750,7 +829,7 @@ export type Database = {
           origin: Database['public']['Enums']['task_origin'];
           origin_note: string | null;
           priority: string;
-          project_id: string | null;
+          project_id: string;
           purpose: Database['public']['Enums']['task_purpose'];
           test_notes: string | null;
           test_status: Database['public']['Enums']['task_test_status'];
@@ -774,7 +853,7 @@ export type Database = {
           origin?: Database['public']['Enums']['task_origin'];
           origin_note?: string | null;
           priority?: string;
-          project_id?: string | null;
+          project_id: string;
           purpose?: Database['public']['Enums']['task_purpose'];
           test_notes?: string | null;
           test_status?: Database['public']['Enums']['task_test_status'];
@@ -798,7 +877,7 @@ export type Database = {
           origin?: Database['public']['Enums']['task_origin'];
           origin_note?: string | null;
           priority?: string;
-          project_id?: string | null;
+          project_id?: string;
           purpose?: Database['public']['Enums']['task_purpose'];
           test_notes?: string | null;
           test_status?: Database['public']['Enums']['task_test_status'];
@@ -830,10 +909,10 @@ export type Database = {
           },
           {
             foreignKeyName: 'tasks_column_id_fkey';
-            columns: ['column_id'];
+            columns: ['column_id', 'project_id'];
             isOneToOne: false;
             referencedRelation: 'board_columns';
-            referencedColumns: ['id'];
+            referencedColumns: ['id', 'project_id'];
           },
           {
             foreignKeyName: 'tasks_created_by_fkey';
@@ -932,7 +1011,94 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
-      [_ in never]: never;
+      consume_workhub_quota: {
+        Args: { p_key: string; p_limit: number; p_window_seconds: number };
+        Returns: { allowed: boolean; retry_after: number; remaining: number }[];
+      };
+      clear_github_connection: {
+        Args: { p_user_id: string };
+        Returns: undefined;
+      };
+      save_github_connection: {
+        Args: {
+          p_user_id: string;
+          p_username: string;
+          p_github_id?: string;
+          p_token?: string;
+          p_scope?: string;
+        };
+        Returns: undefined;
+      };
+      can_manage_ai_knowledge: {
+        Args: Record<PropertyKey, never>;
+        Returns: boolean;
+      };
+      can_access_task_checklist: {
+        Args: {
+          p_task_id: string;
+        };
+        Returns: boolean;
+      };
+      can_create_project_task: {
+        Args: {
+          p_project_id: string;
+        };
+        Returns: boolean;
+      };
+      can_delete_task_attachment: {
+        Args: {
+          target_attachment_id: string;
+        };
+        Returns: boolean;
+      };
+      can_upload_task_attachment: {
+        Args: {
+          target_task_id: string;
+        };
+        Returns: boolean;
+      };
+      can_view_task_attachment: {
+        Args: {
+          target_task_id: string;
+        };
+        Returns: boolean;
+      };
+      can_verify_task_checklist: {
+        Args: {
+          p_task_id: string;
+        };
+        Returns: boolean;
+      };
+      claim_team_invitation: {
+        Args: {
+          p_user_id: string;
+          p_email: string;
+        };
+        Returns: boolean;
+      };
+      create_ai_knowledge_draft: {
+        Args: { p_team_id: string; p_title: string; p_markdown: string };
+        Returns: string;
+      };
+      is_project_leader: {
+        Args: {
+          p_project_id: string;
+        };
+        Returns: boolean;
+      };
+      set_ai_knowledge_document_state: {
+        Args: { p_id: string; p_action: string };
+        Returns: undefined;
+      };
+      update_team_member: {
+        Args: {
+          p_user_id: string;
+          p_team_id: string;
+          p_role?: Database['public']['Enums']['user_role'];
+          p_capacity_points?: number;
+        };
+        Returns: string;
+      };
     };
     Enums: {
       invitation_status: 'pending' | 'accepted' | 'expired' | 'revoked';

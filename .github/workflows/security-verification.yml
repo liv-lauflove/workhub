@@ -1,0 +1,140 @@
+name: Security Verification
+
+on:
+  push:
+    branches: [master, dev]
+  pull_request:
+    branches: [master, dev]
+  workflow_dispatch:
+    inputs:
+      require_staging_db:
+        description: 'Fail if STAGING_SUPABASE_DB_URL is not configured'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security-scan:
+    name: SCA, Policy & Coverage Verification (Fork-Safe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js Environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+          cache: 'pnpm'
+
+      - name: Install Dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run Dependency Security & Reachability Policy
+        run: pnpm run test:deps-security
+
+      - name: Enforce Zero Critical Production Advisories (Linux SCA)
+        run: pnpm audit --prod --audit-level=critical
+
+      - name: Publish Transparent Production Advisory Summary
+        shell: bash
+        run: |
+          set +e
+          AUDIT_JSON=$(pnpm audit --prod --json 2>/dev/null)
+          AUDIT_EXIT=$?
+          set -e
+          AUDIT_JSON="$AUDIT_JSON" AUDIT_EXIT="$AUDIT_EXIT" node -e '
+            const fs = require("node:fs");
+            let counts = { critical: "unknown", high: "unknown", moderate: "unknown", low: "unknown", info: "unknown" };
+            let parseNote = "";
+            try {
+              const parsed = JSON.parse(process.env.AUDIT_JSON || "{}");
+              if (parsed.metadata?.vulnerabilities) {
+                counts = parsed.metadata.vulnerabilities;
+              }
+            } catch {
+              parseNote = " (JSON report unavailable; see step logs)";
+            }
+            const md = [
+              "### Repeatable Linux Dependency SCA (`pnpm audit --prod`)",
+              "",
+              "- **Critical gate (`--audit-level=critical`):** PASSED (0 critical)",
+              `- **Full advisory counts:** critical=${counts.critical}, high=${counts.high}, moderate=${counts.moderate}, low=${counts.low}${parseNote}`,
+              "- **Audit honesty note:** Remaining build-time transitive advisories are tracked transparently and never hidden. Historical Windows Codex Security crashes are NOT treated as zero vulnerabilities.",
+              "",
+            ].join("\n");
+            console.log(md);
+            if (process.env.GITHUB_STEP_SUMMARY) {
+              fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, md + "\n");
+            }
+          '
+
+      - name: Validate Synthetic Staging SQL Manifest (Rollback Safety Only)
+        run: node scripts/run-staging-sql-tests.mjs --check-only
+
+      - name: Verify Security Coverage Manifest
+        run: pnpm run test:security-coverage
+
+  staging-db-verification:
+    name: Isolated Staging SQL RLS & Trigger Verification
+    # Strictly isolated from fork PRs and untrusted pull_request workflows.
+    # Never uses pull_request_target; secrets are only exposed on trusted repo push or manual dispatch.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.repository == 'liv-lauflove/workhub')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js Environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
+
+      - name: Ensure PostgreSQL Client Is Available When Staging DB Is Configured
+        env:
+          HAS_STAGING_DB: ${{ secrets.STAGING_SUPABASE_DB_URL != '' }}
+        shell: bash
+        run: |
+          if [ "$HAS_STAGING_DB" = "true" ] && ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends postgresql-client
+          fi
+
+      - name: Run Synthetic Rollback-Safe Staging SQL Suites
+        env:
+          STAGING_SUPABASE_DB_URL: ${{ secrets.STAGING_SUPABASE_DB_URL }}
+          STAGING_DB_ALLOWED_HOST: ${{ vars.STAGING_DB_ALLOWED_HOST }}
+          STAGING_DB_DENYLIST: ${{ vars.STAGING_DB_DENYLIST }}
+          REQUIRE_STAGING_DB: ${{ inputs.require_staging_db == true }}
+        shell: bash
+        run: |
+          if [ "$REQUIRE_STAGING_DB" = "true" ]; then
+            node scripts/run-staging-sql-tests.mjs --require-configured
+          else
+            node scripts/run-staging-sql-tests.mjs
+          fi

@@ -160,7 +160,7 @@ export const WORKHUB_SCHEMA_DICTIONARY: TableDoc[] = [
         type: 'text',
         isNullable: true,
         description:
-          'Target GitHub repository name or owner/repo for multi-repo webhook isolation (e.g. liv-lauflove/workhub)',
+          'Full GitHub owner/repo used with the branch to match push events (e.g. liv-lauflove/workhub)',
       },
       {
         name: 'created_by',

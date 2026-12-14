@@ -3,15 +3,20 @@
 import * as React from 'react';
 import {
   ArrowRightLeft,
+  Bot,
   Calendar,
   CircleDot,
+  ClipboardCheck,
+  Code2,
   FileText,
   Flag,
+  FlaskConical,
   GitBranch,
   FolderGit2,
   History,
   MoveRight,
   Pencil,
+  ShieldCheck,
   UserCheck,
   UserMinus,
   Sparkles,
@@ -124,16 +129,25 @@ export function TaskActivityTimeline({
     if (task.assignee) {
       map.set(task.assignee.id, task.assignee.full_name);
     }
+    if (task.developer) {
+      map.set(task.developer.id, task.developer.full_name);
+    }
+    if (task.tester) {
+      map.set(task.tester.id, task.tester.full_name);
+    }
     if (task.creator) {
       map.set(task.creator.id, task.creator.full_name);
     }
     return map;
-  }, [teamMembers, task.assignee, task.creator]);
+  }, [teamMembers, task.assignee, task.developer, task.tester, task.creator]);
 
   // Helper to build lexical text, diff badge, and icons
   const parseActivity = React.useCallback(
     (item: TaskActivityLog) => {
-      const actorName = item.actor?.full_name || 'Pengguna';
+      const isSystemActor = item.actor_type === 'system' || !item.actor_id;
+      const actorName = isSystemActor
+        ? 'Sistem Workhub'
+        : item.actor?.full_name || 'Pengguna';
       const timeStr = formatTimeOnly(item.created_at);
       const timeSuffix = timeStr ? ` pada jam ${timeStr}` : '';
 
@@ -224,6 +238,138 @@ export function TaskActivityTimeline({
             lexicalAction: oldAssignee
               ? `melepas penugasan task dari ${oldAssignee}${timeSuffix}`
               : `melepas penugasan task (unassigned)${timeSuffix}`,
+            diff: null,
+          };
+        }
+
+        case 'developer_id': {
+          const oldDev = item.old_value
+            ? memberMap.get(item.old_value) || 'Developer sebelumnya'
+            : null;
+          const newDev = item.new_value
+            ? memberMap.get(item.new_value) || 'Developer tim'
+            : null;
+
+          return {
+            icon: Code2,
+            iconClass:
+              'bg-cyan-500/10 text-cyan-600 border-cyan-500/30 dark:text-cyan-400',
+            badgeClass:
+              'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border-cyan-500/20',
+            actorName,
+            lexicalAction:
+              newDev && oldDev
+                ? `mengalihkan Developer dari ${oldDev} ke ${newDev}${timeSuffix}`
+                : newDev
+                  ? `menunjuk ${newDev} sebagai Developer${timeSuffix}`
+                  : oldDev
+                    ? `melepas penugasan Developer ${oldDev}${timeSuffix}`
+                    : `melepas penugasan Developer${timeSuffix}`,
+            diff: oldDev && newDev ? { old: oldDev, new: newDev } : null,
+          };
+        }
+
+        case 'tester_id': {
+          const oldTester = item.old_value
+            ? memberMap.get(item.old_value) || 'Tester sebelumnya'
+            : null;
+          const newTester = item.new_value
+            ? memberMap.get(item.new_value) || 'Tester QA'
+            : null;
+
+          return {
+            icon: FlaskConical,
+            iconClass:
+              'bg-violet-500/10 text-violet-600 border-violet-500/30 dark:text-violet-400',
+            badgeClass:
+              'bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/20',
+            actorName,
+            lexicalAction:
+              newTester && oldTester
+                ? `mengalihkan Tester QA dari ${oldTester} ke ${newTester}${timeSuffix}`
+                : newTester
+                  ? `menunjuk ${newTester} sebagai Tester QA${timeSuffix}`
+                  : oldTester
+                    ? `melepas penugasan Tester QA ${oldTester}${timeSuffix}`
+                    : `melepas penugasan Tester QA${timeSuffix}`,
+            diff:
+              oldTester && newTester
+                ? { old: oldTester, new: newTester }
+                : null,
+          };
+        }
+
+        case 'dev_status': {
+          const labels: Record<string, string> = {
+            todo: 'To Do',
+            in_progress: 'In Progress',
+            dev_done: 'Dev Done',
+          };
+          const oldLabel =
+            (item.old_value && labels[item.old_value]) ||
+            item.old_value ||
+            'To Do';
+          const newLabel =
+            (item.new_value && labels[item.new_value]) ||
+            item.new_value ||
+            'To Do';
+
+          return {
+            icon: Code2,
+            iconClass:
+              'bg-teal-500/10 text-teal-600 border-teal-500/30 dark:text-teal-400',
+            badgeClass:
+              'bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-500/20',
+            actorName,
+            lexicalAction: `mengubah status development dari "${oldLabel}" menjadi "${newLabel}"${timeSuffix}`,
+            diff: { old: oldLabel, new: newLabel },
+          };
+        }
+
+        case 'test_status': {
+          const labels: Record<string, string> = {
+            pending: 'Pending',
+            testing: 'Testing',
+            passed: 'Passed',
+            failed: 'Failed',
+          };
+          const oldLabel =
+            (item.old_value && labels[item.old_value]) ||
+            item.old_value ||
+            'Pending';
+          const newLabel =
+            (item.new_value && labels[item.new_value]) ||
+            item.new_value ||
+            'Pending';
+
+          return {
+            icon: ShieldCheck,
+            iconClass:
+              'bg-emerald-500/10 text-emerald-600 border-emerald-500/30 dark:text-emerald-400',
+            badgeClass:
+              'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/20',
+            actorName,
+            lexicalAction: `mengubah status pengujian QA dari "${oldLabel}" menjadi "${newLabel}"${timeSuffix}`,
+            diff: { old: oldLabel, new: newLabel },
+          };
+        }
+
+        case 'test_notes': {
+          const actionText =
+            !item.old_value && item.new_value
+              ? `menambahkan catatan pengujian QA${timeSuffix}`
+              : item.old_value && !item.new_value
+                ? `menghapus catatan pengujian QA${timeSuffix}`
+                : `memperbarui catatan pengujian QA${timeSuffix}`;
+
+          return {
+            icon: ClipboardCheck,
+            iconClass:
+              'bg-slate-500/10 text-slate-600 border-slate-500/30 dark:text-slate-400',
+            badgeClass:
+              'bg-slate-500/10 text-slate-700 dark:text-slate-300 border-slate-500/20',
+            actorName,
+            lexicalAction: actionText,
             diff: null,
           };
         }
@@ -345,7 +491,8 @@ export function TaskActivityTimeline({
         {activities.map((item) => {
           const parsed = parseActivity(item);
           const Icon = parsed.icon;
-          const actorAvatar = item.actor?.avatar_url;
+          const isSystemActor = item.actor_type === 'system' || !item.actor_id;
+          const actorAvatar = isSystemActor ? null : item.actor?.avatar_url;
 
           return (
             <div
@@ -363,7 +510,14 @@ export function TaskActivityTimeline({
               {/* Event Content Header */}
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground leading-relaxed">
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {actorAvatar ? (
+                  {isSystemActor ? (
+                    <div
+                      className="flex h-4 w-4 items-center justify-center rounded-full bg-slate-500/15 text-slate-600 dark:text-slate-300"
+                      title="Aktor sistem otomatis"
+                    >
+                      <Bot className="h-2.5 w-2.5" />
+                    </div>
+                  ) : actorAvatar ? (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={actorAvatar}
@@ -378,6 +532,11 @@ export function TaskActivityTimeline({
                   <span className="font-semibold text-foreground">
                     {parsed.actorName}
                   </span>
+                  {isSystemActor && (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      Sistem
+                    </span>
+                  )}
                 </div>
 
                 <span className="text-foreground/90">

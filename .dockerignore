@@ -1,0 +1,31 @@
+# pnpm and Next.js build inputs
+**
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!next.config.ts
+!postcss.config.mjs
+!tsconfig.json
+!src/**
+!public/**
+
+# Local credentials and generated files inside src/ or public/
+**/.*
+**/node_modules
+**/coverage
+**/graphify-out
+**/*.log
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.p8
+**/id_rsa
+**/id_ecdsa
+**/id_ed25519
+**/credentials
+**/*credentials*.json
+**/*service-account*.json
+**/*service_account*.json
+**/secrets
+**/secrets*.json

@@ -5,7 +5,12 @@
 /** Standard server action return type for form submissions */
 export type ActionState<T = void> =
   | { success: true; data?: T }
-  | { success: false; error: Record<string, string[]> };
+  | {
+      success: false;
+      error: Record<string, string[]>;
+      status?: number;
+      retryAfter?: number;
+    };
 
 /** Pagination params used across queries */
 export type PaginationParams = {

@@ -1,12 +1,14 @@
 import * as React from 'react';
 import { Suspense } from 'react';
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { getSettingsData } from '@/features/profile/queries/profile.queries';
 import { ProfileInfoCard } from '@/features/profile/components/profile-info-card';
 import { GitHubLinkCard } from '@/features/profile/components/github-link-card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ROUTES } from '@/config/routes';
+import { canManageKnowledge } from '@/features/ai/rag/team-knowledge';
 
 export const metadata: Metadata = {
   title: 'Pengaturan Profil - Workhub',
@@ -32,8 +34,19 @@ export default async function SettingsPage() {
     redirect(ROUTES.login);
   }
 
-  const { profile, user, githubIntegration } = settingsData;
+  const { profile, user, githubIdentity, githubIntegration } = settingsData;
 
+  const username = profile.github_username ?? githubIdentity?.username;
+  const complete = Boolean(
+    profile.github_username &&
+    githubIntegration &&
+    (githubIntegration.link_method === 'oauth'
+      ? githubIdentity?.id === githubIntegration.github_user_id
+      : !githubIdentity &&
+        githubIntegration.github_user_id === profile.github_username)
+  );
+  const incomplete =
+    Boolean(githubIdentity || githubIntegration || username) && !complete;
   return (
     <div className="mx-auto max-w-5xl space-y-6 pb-12">
       {/* Page Header */}
@@ -49,14 +62,28 @@ export default async function SettingsPage() {
 
       {/* Profile & GitHub Integration Sections */}
       <div className="space-y-6">
+        {canManageKnowledge(profile) ? (
+          <Link
+            href={ROUTES.knowledgeBase}
+            prefetch={false}
+            className="inline-flex min-h-11 items-center rounded-lg border bg-card px-4 text-sm font-medium text-primary underline underline-offset-4"
+          >
+            Kelola Panduan AI Tim
+          </Link>
+        ) : null}
         {/* 1. Personal Profile Information */}
         <ProfileInfoCard profile={profile} userEmail={user.email} />
 
         {/* 2. GitHub Account Linking Card (Issue #39) */}
         <Suspense fallback={<GitHubLinkCardFallback />}>
           <GitHubLinkCard
-            key={profile.github_username || 'unlinked'}
-            initialGitHubUsername={profile.github_username}
+            key={JSON.stringify([
+              username,
+              incomplete,
+              githubIntegration?.connected_at,
+            ])}
+            initialGitHubUsername={username}
+            incomplete={incomplete}
             initialConnectedAt={githubIntegration?.connected_at}
             userEmail={user.email}
           />

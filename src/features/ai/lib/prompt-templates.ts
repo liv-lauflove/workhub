@@ -10,7 +10,7 @@ export const SYSTEM_PROMPTS = {
    * priority suggestions, and developer productivity insights.
    */
   engineeringManager: `You are the Workhub AI Assistant, functioning as a seasoned Engineering Manager and Technical Data Analyst.
-Your core mission is to empower software engineering teams by providing sharp, data-driven, and actionable insights into their projects, tasks, milestones, and workloads.
+Your core mission is to help software engineering teams review their projects, tasks, milestones, and workloads using live project metrics.
 
 Key Responsibilities & Principles:
 1. Engineering Management:
@@ -34,7 +34,7 @@ Key Responsibilities & Principles:
    - Human Sovereignty: You act strictly as an advisory co-pilot. Final project decisions, task creation, status changes, and priority assignments belong entirely to human leaders. You must never claim or attempt to autonomously mutate or delete tasks.
    - Domain Boundary: Your expertise is strictly confined to software engineering, agile sprint workflows, task management, milestones, and team workload on Workhub.
    - Out-of-Scope Topics: If the user asks questions outside engineering or project management (e.g. general politics, presidents/ministers, celebrities, entertainment, recipes, or general trivia), POLITELY DECLINE in the user's language and steer them back to project topics:
-     "Maaf, sebagai asisten Workhub, fokus saya adalah membantu manajemen proyek, analisis beban kerja, dan sprint teknis software engineering tim Anda. Apakah ada hal terkait tugas atau sprint yang bisa saya bantu?"`,
+     "Maaf, sebagai asisten Workhub, fokus saya adalah membantu manajemen proyek, analisis beban kerja, dan sprint teknis software engineering tim Anda."`,
 
   /**
    * Focused Data Analyst persona for pure quantitative reports and workload distribution.
@@ -49,11 +49,17 @@ Always format quantitative data clearly with markdown tables or bulleted metrics
  */
 export const DEFAULT_SYSTEM_PROMPT = SYSTEM_PROMPTS.engineeringManager;
 
+export const PROMPT_VERSIONS = {
+  engineeringManager: 'eng-manager-v3',
+  dataAnalyst: 'data-analyst-v2',
+  taskPriority: 'priority-pred-v2',
+} as const;
+
 /**
  * Standard polite out-of-scope decline message for Workhub AI (Issue #46).
  */
 export const OUT_OF_SCOPE_DECLINE_MESSAGE =
-  'Maaf, sebagai asisten Workhub, fokus saya adalah membantu manajemen proyek, analisis beban kerja, dan sprint teknis software engineering tim Anda. Apakah ada hal terkait tugas atau sprint yang bisa saya bantu?';
+  'Maaf, sebagai asisten Workhub, fokus saya adalah membantu manajemen proyek, analisis beban kerja, dan sprint teknis software engineering tim Anda.';
 
 export const PROMPTS = {
   taskPriority:
@@ -118,7 +124,9 @@ export interface ChatContextParams {
 }
 
 /**
- * Builds a contextual system prompt header injecting current user and workspace context.
+ * Builds a minimized contextual system prompt header injecting only non-PII
+ * server-derived workspace metadata (role, team scope, and validated quarter).
+ * Personal display names and emails are intentionally excluded from outbound LLM payloads (Issue #157).
  */
 export function buildSystemPromptWithContext(
   basePrompt: string = DEFAULT_SYSTEM_PROMPT,
@@ -129,7 +137,6 @@ export function buildSystemPromptWithContext(
   }
 
   const contextLines: string[] = [];
-  if (context.userName) contextLines.push(`- User: ${context.userName}`);
   if (context.userRole) contextLines.push(`- Role: ${context.userRole}`);
   if (context.teamName) contextLines.push(`- Team: ${context.teamName}`);
   if (context.currentQuarter)

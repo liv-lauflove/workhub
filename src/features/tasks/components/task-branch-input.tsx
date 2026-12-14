@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { updateTaskBranchAction } from '../actions/task.actions';
-import { normalizeGithubRepository } from '@/features/github/lib/webhook-verifier';
+import { normalizeGithubRepository } from '@/features/github/lib/repository-identity';
 
 export function GithubIcon({
   className = 'h-3.5 w-3.5',
@@ -73,7 +73,9 @@ export function TaskBranchInput({
   const [isCopied, setIsCopied] = React.useState(false);
   const [isPending, startTransition] = React.useTransition();
 
+  const repoInputRef = React.useRef<HTMLInputElement>(null);
   const branchInputRef = React.useRef<HTMLInputElement>(null);
+  const configuredRepo = normalizeGithubRepository(currentRepo);
 
   // Sync state if props change from server revalidation
   if (initialBranch !== prevInitialBranch) {
@@ -93,11 +95,14 @@ export function TaskBranchInput({
   }
 
   React.useEffect(() => {
-    if (isEditing && branchInputRef.current) {
-      branchInputRef.current.focus();
-      branchInputRef.current.select();
+    if (isEditing) {
+      const field = configuredRepo
+        ? branchInputRef.current
+        : repoInputRef.current;
+      field?.focus();
+      field?.select();
     }
-  }, [isEditing]);
+  }, [isEditing, configuredRepo]);
 
   const cancelEdit = () => {
     setBranchInput(currentBranch);
@@ -121,6 +126,11 @@ export function TaskBranchInput({
     const trimmedBranch = branchInput.trim();
     const normalizedRepo = normalizeGithubRepository(repoInput);
 
+    if (repoInput.trim() && !normalizedRepo) {
+      toast.error('Masukkan repository GitHub dalam format owner/repo.');
+      repoInputRef.current?.focus();
+      return;
+    }
     if (trimmedBranch === currentBranch && normalizedRepo === currentRepo) {
       setIsEditing(false);
       return;
@@ -181,10 +191,6 @@ export function TaskBranchInput({
   };
 
   const hasLinkedConfig = Boolean(currentBranch || currentRepo);
-  const repoUrl = currentRepo.includes('/')
-    ? `https://github.com/${currentRepo}`
-    : null;
-
   if (isEditing) {
     return (
       <form
@@ -202,13 +208,11 @@ export function TaskBranchInput({
       >
         <div className="space-y-1.5">
           <Label htmlFor={repoFieldId} className="text-xs">
-            Repository{' '}
-            <span className="font-normal text-muted-foreground">
-              (opsional)
-            </span>
+            Repository GitHub
           </Label>
           <Input
             id={repoFieldId}
+            ref={repoInputRef}
             type="text"
             value={repoInput}
             onChange={(e) => setRepoInput(e.target.value)}
@@ -220,8 +224,8 @@ export function TaskBranchInput({
             className="font-mono"
           />
           <p id={repoHintId} className="text-xs text-muted-foreground">
-            Isi jika project punya lebih dari satu repo. URL GitHub juga
-            diterima.
+            Untuk sinkronisasi commit, isi owner/repo atau tempel URL HTTPS atau
+            SSH repository GitHub.
           </p>
         </div>
 
@@ -278,8 +282,8 @@ export function TaskBranchInput({
     return (
       <div className={`space-y-2.5 pt-1 ${className}`}>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          Belum tertaut ke GitHub. Tautkan branch agar setiap commit tercatat
-          otomatis di task ini.
+          Belum tertaut ke GitHub. Tautkan repository dan branch agar commit
+          tercatat otomatis di task ini.
         </p>
         <Button
           type="button"
@@ -301,34 +305,23 @@ export function TaskBranchInput({
         <div className="grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-2">
           <dt className="text-muted-foreground">Repository</dt>
           <dd className="min-w-0">
-            {currentRepo ? (
-              repoUrl ? (
-                <a
-                  href={repoUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex max-w-full items-center gap-1 rounded-sm font-mono text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
-                  title={`Buka ${currentRepo} di GitHub`}
-                >
-                  <span className="truncate">{currentRepo}</span>
-                  <ExternalLink
-                    className="size-3 shrink-0 text-muted-foreground"
-                    aria-hidden="true"
-                  />
-                  <span className="sr-only">(tab baru)</span>
-                </a>
-              ) : (
-                <span className="block truncate font-mono text-foreground">
-                  {currentRepo}
-                </span>
-              )
-            ) : (
-              <span
-                className="text-muted-foreground"
-                title="Commit dari repo mana pun dengan nama branch ini akan masuk ke task"
+            {configuredRepo ? (
+              <a
+                href={`https://github.com/${configuredRepo}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="relative inline-flex max-w-full items-center gap-1 rounded-sm font-mono text-foreground underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                title={`Buka ${configuredRepo} di GitHub`}
               >
-                Semua repo
-              </span>
+                <span className="truncate">{configuredRepo}</span>
+                <ExternalLink
+                  className="size-3 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <span className="sr-only">(tab baru)</span>
+              </a>
+            ) : (
+              <span className="text-muted-foreground">Belum dikonfigurasi</span>
             )}
           </dd>
         </div>
@@ -366,6 +359,12 @@ export function TaskBranchInput({
           </dd>
         </div>
       </dl>
+
+      {!configuredRepo && (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Sinkronisasi commit belum aktif. Pilih Ubah lalu isi owner/repo.
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <Button

@@ -1,12 +1,29 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
-import { createAdminClient } from '@/lib/supabase/admin';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { ROUTES } from '@/config/routes';
+import { consumeAuthQuota, QuotaError } from '@/lib/security-quota';
 import { loginSchema, registerSchema } from '../types/auth.types';
 import type { ActionState } from '@/types/global';
+
+async function checkAuthQuota(
+  operation: 'login' | 'register',
+  email: string
+): Promise<ActionState | undefined> {
+  try {
+    await consumeAuthQuota(operation, email);
+  } catch (error) {
+    if (!(error instanceof QuotaError)) throw error;
+    return {
+      success: false,
+      error: { _form: [error.message] },
+      status: error.status,
+      retryAfter: error.retryAfter,
+    };
+  }
+}
 
 /**
  * Sign in using email and password.
@@ -28,6 +45,9 @@ export async function login(
     };
   }
 
+  const quotaError = await checkAuthQuota('login', parsed.data.email);
+  if (quotaError) return quotaError;
+
   const supabase = await createClient();
   const { data: authData, error } = await supabase.auth.signInWithPassword({
     email: parsed.data.email,
@@ -41,44 +61,21 @@ export async function login(
     };
   }
 
-  // Claim pending invitation if user has no team assigned yet
-  if (authData?.user) {
+  // Atomically claim pending invitation if user has confirmed email
+  if (authData?.user?.email_confirmed_at && authData.user.email) {
     try {
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('team_id')
-        .eq('id', authData.user.id)
-        .single();
-
-      if (profile && !profile.team_id && authData.user.email) {
-        const admin = createAdminClient();
-        const { data: invitation } = await admin
-          .from('team_invitations')
-          .select('id, team_id, role')
-          .eq('email', authData.user.email)
-          .eq('status', 'pending')
-          .gt('expires_at', new Date().toISOString())
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        if (invitation) {
-          await admin
-            .from('profiles')
-            .update({
-              team_id: invitation.team_id,
-              role: invitation.role || 'member',
-            })
-            .eq('id', authData.user.id);
-
-          await admin
-            .from('team_invitations')
-            .update({ status: 'accepted' })
-            .eq('id', invitation.id);
+      const { error: claimError } = await supabase.rpc(
+        'claim_team_invitation',
+        {
+          p_user_id: authData.user.id,
+          p_email: authData.user.email,
         }
+      );
+      if (claimError) {
+        console.warn('⚠️ [login] Error auto-claiming invitation:', claimError);
       }
     } catch (claimErr) {
-      console.warn('⚠️ [login] Error auto-claiming invitation:', claimErr);
+      console.warn('⚠️ [login] Exception auto-claiming invitation:', claimErr);
     }
   }
 
@@ -106,6 +103,9 @@ export async function register(
       error: parsed.error.flatten().fieldErrors,
     };
   }
+
+  const quotaError = await checkAuthQuota('register', parsed.data.email);
+  if (quotaError) return quotaError;
 
   const supabase = await createClient();
   const { error } = await supabase.auth.signUp({
